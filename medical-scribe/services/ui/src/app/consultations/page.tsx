@@ -62,7 +62,7 @@ function Consultations() {
   const canWrite = ready.get('text-generation') && ready.get('encounter-store')
   const notReady = (status.data?.services ?? []).filter((s) => !s.ready)
 
-  // New encounter
+  // New consultation
   const [name, setName] = useState('')
   const [doctorId, setDoctorId] = useState('')
   const [language, setLanguage] = useState('auto')
@@ -81,7 +81,7 @@ function Consultations() {
       encounters.setData([e, ...list])
       select(e.id)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the encounter')
+      setError(err instanceof Error ? err.message : 'Could not create the consultation')
     }
   }
 
@@ -211,8 +211,8 @@ function Consultations() {
       )}
 
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[16rem_1fr] lg:grid-rows-2 2xl:grid-cols-[17rem_1fr_1fr] 2xl:grid-rows-1">
-        {/* Encounters */}
-        <section className="card flex min-h-0 flex-col p-4 lg:row-span-2 2xl:row-span-1" aria-label="Encounters">
+        {/* Consultations */}
+        <section className="card flex min-h-0 flex-col p-4 lg:row-span-2 2xl:row-span-1" aria-label="Consultations">
           <form
             className="space-y-2"
             onSubmit={(e) => {
@@ -220,8 +220,8 @@ function Consultations() {
               if (name.trim()) createEncounter()
             }}
           >
-            <h2 className="text-sm font-semibold">New encounter</h2>
-            <input ref={nameRef} className="field" placeholder="Encounter name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
+            <h2 className="text-sm font-semibold">New consultation</h2>
+            <input ref={nameRef} className="field" placeholder="Consultation name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
             <select
               className="field"
               value={doctorId}
@@ -245,7 +245,7 @@ function Consultations() {
               ))}
             </select>
             <button className="btn btn-primary w-full justify-center" disabled={!name.trim()}>
-              <Plus className="size-4" aria-hidden /> Create encounter
+              <Plus className="size-4" aria-hidden /> Create consultation
             </button>
           </form>
           <ul className="-mx-2 mt-4 min-h-0 flex-1 overflow-y-auto border-t border-slate-100 pt-2">
@@ -271,7 +271,7 @@ function Consultations() {
                 </li>
               )
             })}
-            {encounters.data && list.length === 0 && <li className="px-2 py-3 text-sm text-slate-500">No encounters yet.</li>}
+            {encounters.data && list.length === 0 && <li className="px-2 py-3 text-sm text-slate-500">No consultations yet.</li>}
           </ul>
         </section>
 
@@ -312,7 +312,7 @@ function Consultations() {
             )}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-            {!selected && <p className="text-sm text-slate-500">Create or pick an encounter.</p>}
+            {!selected && <p className="text-sm text-slate-500">Create or pick a consultation.</p>}
             {isRecording && (
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-xs font-medium text-red-600">

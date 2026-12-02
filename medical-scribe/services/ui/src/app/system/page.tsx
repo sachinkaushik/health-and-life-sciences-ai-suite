@@ -77,7 +77,7 @@ export default function SystemPage() {
         <p className="text-xs font-semibold tracking-[0.18em] text-[#0068b5] uppercase">Edge AI performance</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">System</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Hardware use from the performance-tools metrics collector, and how long each AI stage took per encounter.
+          Hardware use from the performance-tools metrics collector, and how long each AI stage took per consultation.
         </p>
       </header>
 
@@ -115,7 +115,7 @@ export default function SystemPage() {
 
       <section className="card overflow-x-auto p-5" aria-labelledby="timings-title">
         <h2 id="timings-title" className="font-semibold">
-          AI pipeline per encounter
+          AI pipeline per consultation
         </h2>
         <p className="mt-1 text-xs text-slate-500">
           RTF = processing time ÷ audio length (below 1 is faster than real time). Time to first words and tokens/s are for the
@@ -124,7 +124,7 @@ export default function SystemPage() {
         <table className="mt-3 w-full text-left text-sm">
           <thead className="text-xs text-slate-500">
             <tr>
-              <th className="py-2 pr-4 font-medium">Encounter</th>
+              <th className="py-2 pr-4 font-medium">Consultation</th>
               <th className="py-2 pr-4 font-medium">Audio</th>
               <th className="py-2 pr-4 font-medium">Speech to text + speakers</th>
               <th className="py-2 pr-4 font-medium">Note: first words</th>
@@ -152,7 +152,7 @@ export default function SystemPage() {
             {timed.length === 0 && (
               <tr>
                 <td colSpan={7} className="py-4 text-slate-500">
-                  No processed encounters yet.
+                  No processed consultations yet.
                 </td>
               </tr>
             )}

@@ -28,8 +28,8 @@ flowchart LR
 |---|---|---|
 | gateway | `intel/hl-ai-medical-scribe-gateway` | The only published port. UI at `/`, API at `/api` |
 | ui | `intel/hl-ai-medical-scribe-ui` | Today, Consultations and System pages. Calls only `/api` |
-| scribe-aggregator | `intel/hl-ai-medical-scribe-aggregator` | Encounters, doctors, the transcription pipeline, live sessions, SOAP note streaming, metrics |
-| encounter-store | `intel/hl-ai-medical-scribe-encounter-store` | Encounters (transcript, note, timings) and doctor profiles (voice embedding) |
+| scribe-aggregator | `intel/hl-ai-medical-scribe-aggregator` | Consultations, doctors, the transcription pipeline, live sessions, SOAP note streaming, metrics |
+| encounter-store | `intel/hl-ai-medical-scribe-encounter-store` | Consultation records (transcript, note, timings) and doctor profiles (voice embedding) |
 | speech-to-text | `intel/audio-analyzer:medical-scribe` (OEP, built from edge-ai-libraries, see below) | Whisper on OpenVINO, batch and live (`/v1/realtime`); pyannote speaker diarization over the whole recording, the enrolled doctor recognised by voice; doctor voice embeddings |
 | text-generation | `openvino/model_server:2026.4.1-gpu` (official) | OpenVINO Model Server writing the SOAP note; the model is set in `configs/model-config.yaml` and loaded at start |
 | metrics-collector | `intel/retail-benchmark` | performance-tools: CPU, GPU, NPU, memory and power on `:9000` |
@@ -84,12 +84,12 @@ Models already present are skipped. Without it, each service downloads its model
 ## Using it
 
 1. **Doctors** (Consultations page): add a doctor and enrol their voice (10 s). Their speech is then labelled *Doctor*, the other voice *Patient*.
-2. **New encounter**: name, doctor, language (or auto-detect).
+2. **New consultation**: name, doctor, language (or auto-detect).
 3. **Record** (live transcript while you speak) or **Upload** a recording. The transcript is labelled by speaker when processing ends.
 4. **Generate note**: the SOAP note streams in. Edit it, copy it, mark it reviewed.
 5. **System performance** (right-hand panel on every page, as in the patient-monitoring app):
    platform configuration, AI pipeline status, live CPU / GPU / NPU / memory / power charts, and the
-   last encounter's AI timings. Collapse it with the arrow; **Details** opens the per-encounter timings table.
+  last consultation's AI timings. Collapse it with the arrow; **Details** opens the per-consultation timings table.
 
 ## Configuration
 
@@ -139,7 +139,7 @@ curl -N -X POST localhost:8080/api/encounters/<id>/note                       # 
 - Only the gateway publishes a port; every other service is on the internal `medical-scribe` network.
 - Services run as non-root users. `metrics-collector` runs privileged with the host PID namespace
   because it reads hardware counters (as in the other suite apps).
-- Encounters, transcripts, notes and voice embeddings are clinical data. They are stored in
+- Consultations, transcripts, notes and voice embeddings are clinical data. They are stored in
   `data/encounter-store/encounters.db`; protect and back up that folder accordingly.
 
 ## Known limitations

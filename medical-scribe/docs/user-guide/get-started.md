@@ -28,7 +28,7 @@
    model on first start.
 5. Open <http://127.0.0.1:8080>:
    1. add a doctor and enrol their voice;
-   2. create an encounter;
+   2. create a consultation;
    3. record or upload;
    4. generate the note.
 

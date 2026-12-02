@@ -8,8 +8,8 @@
 |---|---|---|
 | **gateway** (nginx) | The single entry point: `/` → ui, `/api` → scribe-aggregator (HTTP, server-sent events, WebSocket) | ui, scribe-aggregator |
 | **ui** (Next.js) | Screens only: Today, Consultations, System | `/api` only |
-| **scribe-aggregator** (FastAPI) | The Medical Scribe workflow: encounters API, transcription pipeline, speaker labels, live sessions, SOAP note generation, per-stage timings, metrics proxy | all services below |
-| **encounter-store** (FastAPI + SQLite) | Encounters and doctor profiles. No other service reads its database | — |
+| **scribe-aggregator** (FastAPI) | The Medical Scribe workflow: consultation API, transcription pipeline, speaker labels, live sessions, SOAP note generation, per-stage timings, metrics proxy | all services below |
+| **encounter-store** (FastAPI + SQLite) | Consultation records and doctor profiles. No other service reads its database | — |
 | **speech-to-text** | OEP audio-analyzer (`intel/audio-analyzer:medical-scribe`): Whisper on OpenVINO GenAI; pyannote `speaker-diarization-community-1` over the whole recording with the doctor's voice profile; voice embeddings for enrolment. `services/speech-to-text/entrypoint.sh` (mounted) maps `configs/model-config.yaml` to its `AUDIO_ANALYZER__*` settings and adds the browser audio formats | — |
 | **text-generation** | Official OpenVINO Model Server image (`openvino/model_server:2026.4.1-gpu`) serving the model in `configs/model-config.yaml` with the OpenAI chat API; model pulled and loaded at start. `services/text-generation/entrypoint.sh` (mounted) maps the config to the server options | — |
 | **metrics-collector** | performance-tools (`intel/retail-benchmark`): CPU, GPU, NPU, memory, power | host `/sys`, `/proc` |
@@ -66,7 +66,7 @@ For the original-vs-current pipeline comparison and multi-recording measurements
 | Source | Metrics |
 |---|---|
 | metrics-collector (performance-tools) | CPU %, GPU %, NPU %, memory, package power, platform info; shown live on the System page |
-| scribe-aggregator, per encounter | audio length; speech-to-text time (including speakers) and real-time factor (RTF); note time to first words, tokens/s, total time |
+| scribe-aggregator, per consultation | audio length; speech-to-text time (including speakers) and real-time factor (RTF); note time to first words, tokens/s, total time |
 
 Measured on Core Ultra 7 265K (Whisper large-v3-turbo int8 on GPU, pyannote on GPU, Qwen3-4B int4
 on GPU), 133 s consultation:
@@ -94,7 +94,7 @@ All under `/api` on the gateway; interactive docs at `/api/docs`.
 | WS | `/api/live/{id}` | Live consultation (binary PCM frames, then `{"type":"stop"}`) |
 | GET | `/api/metrics` | Hardware metrics from metrics-collector |
 
-Encounter `status`: `new` → `recording` → `processing` → `transcribed` (or `error`).
+Consultation status (`status`): `new` → `recording` → `processing` → `transcribed` (or `error`).
 
 ## Data and models
 

@@ -82,16 +82,16 @@ export default function TodayPage() {
           </Link>
           {list[0] && (
             <Link href={`/consultations?id=${list[0].id}`} className="btn border border-white/30 bg-white/5 text-white hover:bg-white/15">
-              Open last encounter <ArrowRight className="size-4" aria-hidden />
+              Open last consultation <ArrowRight className="size-4" aria-hidden />
             </Link>
           )}
         </div>
       </section>
 
       <section className="grid grid-cols-2 gap-4 xl:grid-cols-4" aria-label="Overview">
-        <Metric label="Encounters today" value={loading ? '—' : String(list.filter((e) => isToday(e.created_at)).length)} icon={CalendarDays} />
+        <Metric label="Consultations today" value={loading ? '—' : String(list.filter((e) => isToday(e.created_at)).length)} icon={CalendarDays} />
         <Metric label="Awaiting a note" value={loading ? '—' : String(awaiting.length)} icon={ClipboardList} />
-        <Metric label="All encounters" value={loading ? '—' : String(list.length)} icon={FileText} />
+        <Metric label="All consultations" value={loading ? '—' : String(list.length)} icon={FileText} />
         <Metric
           label="Doctor voices enrolled"
           value={doctors.data ? String(doctors.data.filter((d) => d.enrolled).length) : '—'}
@@ -103,15 +103,15 @@ export default function TodayPage() {
         <section className="card p-5 lg:col-span-3" aria-labelledby="recent-title">
           <div className="flex items-center justify-between">
             <h2 id="recent-title" className="font-semibold">
-              Recent encounters
+              Recent consultations
             </h2>
             <Link href="/consultations" className="text-sm font-medium text-[#0068b5] hover:underline">
-              All encounters
+              All consultations
             </Link>
           </div>
           {encounters.error && <p className="mt-3 text-sm text-red-600">{encounters.error}</p>}
           {!loading && list.length === 0 && (
-            <p className="mt-4 text-sm text-slate-500">No encounters yet. Start a consultation to record the first one.</p>
+            <p className="mt-4 text-sm text-slate-500">No consultations yet. Start one to record the first session.</p>
           )}
           <ul className="-mx-2 mt-2">
             {list.slice(0, 6).map((e) => {

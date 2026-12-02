@@ -124,7 +124,7 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
   )
 }
 
-/** The right-hand performance panel, as in the patient-monitoring app: platform, live resource charts, last encounter. */
+/** The right-hand performance panel, as in the patient-monitoring app: platform, live resource charts, last consultation. */
 export function PerformancePanel() {
   const [collapsed, setCollapsed] = useState(false)
   useEffect(() => {
@@ -264,7 +264,7 @@ export function PerformancePanel() {
           </div>
         </Accordion>
 
-        <Accordion title="Last encounter">
+        <Accordion title="Last consultation">
           {latest ? (
             <>
               <p className="mb-1 truncate text-xs font-medium">{latest.name}</p>
@@ -277,7 +277,7 @@ export function PerformancePanel() {
               <Row label="Note: speed" value={latest.timings.note_tokens_per_second ? `${latest.timings.note_tokens_per_second} tokens/s` : '—'} />
             </>
           ) : (
-            <p className="text-xs text-slate-500">No processed encounter yet.</p>
+            <p className="text-xs text-slate-500">No processed consultation yet.</p>
           )}
         </Accordion>
       </div>
