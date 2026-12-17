@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Behaviour of digitization-service (not models: those are in model-config.yaml). Read when the
+# service starts: after an edit run `make restart`.
+
+upload:
+  max_mb: 100                # one photo, scan or voice note; the gateway allows the same size
+
+documents:
+  max_pages: 10              # a PDF with more pages is refused
+  render_dpi: 200            # PDF pages are rendered at this resolution
+  page_max_side: 2000        # px; pages kept for review and OCR are scaled down to this
+  vision_max_side: 1280      # px; pages sent to the vision-language model are scaled down to this
+
+review:
+  # The reading that becomes the draft text of a photo or scan: vision-language | ocr.
+  # The other reading is kept and the words where they differ are highlighted.
+  primary_reading: vision-language
+
+signing:
+  # tpm       sign with a key held in the TPM; approval fails when the TPM cannot be used
+  # software  sign with a key file in the data folder (no hardware protection)
+  # auto      tpm when the TPM can be used, else software
+  # Every record names the provider that signed it.
+  provider: auto

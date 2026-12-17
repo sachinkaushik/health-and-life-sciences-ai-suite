@@ -1,0 +1,197 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Data Digitization as a standalone suite app. Run with `make up` (see README.md).
+#
+#   gateway               the only published port: UI at /, API at /api
+#   ui                    Next.js, presentation only
+#   digitization-service  the Data Digitization API: capture, OCR, tag mapping, review, signing;
+#                         stores observations (SQLite) and the evidence files      OCR on CPU
+#   audio-analyzer        intel/audio-analyzer (OEP): speech to text, Whisper      GPU / NPU / CPU
+#   ovms                  OpenVINO Model Server: the vision-language model         GPU / NPU / CPU
+#   metrics-collector     performance-tools: CPU, GPU, NPU, memory, power  (host network, privileged)
+#
+# Models and devices: configs/model-config.yaml (read by each AI service at start).
+
+name: data-digitization
+
+networks:
+  digitization:
+    name: data-digitization
+
+services:
+  gateway:
+    build:
+      context: ./services/gateway
+      dockerfile: Dockerfile
+    image: ${REGISTRY_URL:-intel/}hl-ai-data-digitization-gateway:${TAG:-latest}
+    container_name: data-digitization-gateway
+    restart: unless-stopped
+    init: true
+    networks:
+      - digitization
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${UI_PORT:-8090}:8080"
+    depends_on:
+      ui:
+        condition: service_healthy
+      digitization-service:
+        condition: service_healthy
+
+  ui:
+    build:
+      context: ./services/ui
+      dockerfile: Dockerfile
+      args:
+        http_proxy: ${http_proxy:-}
+        https_proxy: ${https_proxy:-}
+        no_proxy: ${no_proxy:-}
+    image: ${REGISTRY_URL:-intel/}hl-ai-data-digitization-ui:${TAG:-latest}
+    container_name: data-digitization-ui
+    restart: unless-stopped
+    init: true
+    networks:
+      - digitization
+
+  digitization-service:
+    build:
+      context: ./services/digitization-service
+      dockerfile: Dockerfile
+      args:
+        http_proxy: ${http_proxy:-}
+        https_proxy: ${https_proxy:-}
+    image: ${REGISTRY_URL:-intel/}hl-ai-data-digitization-service:${TAG:-latest}
+    container_name: data-digitization-service
+    restart: unless-stopped
+    init: true
+    networks:
+      - digitization
+    environment:
+      - METRICS_URL=http://host.docker.internal:9000
+      - CONFIG_DIR=/configs
+      # Only the first-start download of the OCR models leaves the machine.
+      - http_proxy=${http_proxy:-}
+      - https_proxy=${https_proxy:-}
+      - HTTP_PROXY=${http_proxy:-}
+      - HTTPS_PROXY=${https_proxy:-}
+      - no_proxy=localhost,127.0.0.1,audio-analyzer,ovms,digitization-service,ui,gateway,host.docker.internal
+      - NO_PROXY=localhost,127.0.0.1,audio-analyzer,ovms,digitization-service,ui,gateway,host.docker.internal
+    devices:
+      # The TPM resource manager, for signing approved observations (/dev/null when the host has none).
+      - "${TPM_DEVICE:-/dev/null}:/dev/tpmrm0"
+    group_add:
+      - "${TSS_GID:-65534}"
+    volumes:
+      - ./configs:/configs:ro
+      - ${MODELS_DIR:-./models}/ocr:/models/ocr
+      # Observations, original files, review history and signing key blobs: lab records, kept on
+      # the host data folder.
+      - ${DATA_DIR:-./data}/evidence-store:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  audio-analyzer:
+    # OEP audio-analyzer; services/audio-analyzer/entrypoint.sh applies configs/model-config.yaml.
+    image: intel/audio-analyzer:${TAG:-latest}
+    container_name: data-digitization-audio-analyzer
+    restart: unless-stopped
+    init: true
+    networks:
+      - digitization
+    entrypoint: ["/bin/sh", "/opt/digitization/entrypoint.sh"]
+    environment:
+      - http_proxy=${http_proxy:-}
+      - https_proxy=${https_proxy:-}
+      - HTTP_PROXY=${http_proxy:-}
+      - HTTPS_PROXY=${https_proxy:-}
+      - no_proxy=localhost,127.0.0.1,audio-analyzer,ovms,digitization-service,ui,gateway
+      - NO_PROXY=localhost,127.0.0.1,audio-analyzer,ovms,digitization-service,ui,gateway
+      - HF_TOKEN=${HF_TOKEN:-}
+      - AUDIO_ANALYZER_SERVER_PORT=8002
+    devices:
+      - "/dev/dri:/dev/dri"
+      - "${NPU_DEVICE:-/dev/null}:/dev/accel/accel0"
+    group_add:
+      - "${RENDER_GID:-992}"
+      - "${VIDEO_GID:-44}"
+    volumes:
+      - ./services/audio-analyzer/entrypoint.sh:/opt/digitization/entrypoint.sh:ro
+      - ./libs/scripts/model_config.py:/opt/digitization/model_config.py:ro
+      - ./configs:/configs:ro
+      # The Whisper snapshot and its OpenVINO export.
+      - ${MODELS_DIR:-./models}/speech-to-text:/app/audio_analyzer/models
+      # Uploaded audio per request: lab data, kept on the host data folder, not in the container.
+      - ${DATA_DIR:-./data}/speech-to-text:/app/audio_analyzer/storage
+    healthcheck:
+      # The port opens only once the model is exported, loaded and warmed up.
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      # First start downloads Whisper and exports it to OpenVINO.
+      start_period: 20m
+
+  ovms:
+    # Official OpenVINO Model Server image; services/ovms/entrypoint.sh applies
+    # configs/model-config.yaml.
+    image: openvino/model_server:${OVMS_TAG:-2026.4.1-gpu}
+    container_name: data-digitization-ovms
+    restart: unless-stopped
+    init: true
+    networks:
+      - digitization
+    # The uid the other services run as, so the host models folder stays writable for all.
+    user: "1000:1000"
+    entrypoint: ["/bin/bash", "/opt/digitization/entrypoint.sh"]
+    environment:
+      - http_proxy=${http_proxy:-}
+      - https_proxy=${https_proxy:-}
+      - HTTP_PROXY=${http_proxy:-}
+      - HTTPS_PROXY=${https_proxy:-}
+      - no_proxy=localhost,127.0.0.1,audio-analyzer,ovms,digitization-service,ui,gateway
+      - NO_PROXY=localhost,127.0.0.1,audio-analyzer,ovms,digitization-service,ui,gateway
+      - HF_TOKEN=${HF_TOKEN:-}
+    devices:
+      - "/dev/dri:/dev/dri"
+      - "${NPU_DEVICE:-/dev/null}:/dev/accel/accel0"
+    group_add:
+      - "${RENDER_GID:-992}"
+      - "${VIDEO_GID:-44}"
+    volumes:
+      - ./services/ovms/entrypoint.sh:/opt/digitization/entrypoint.sh:ro
+      - ./configs:/configs:ro
+      - ${MODELS_DIR:-./models}/vision-language:/models
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8004/v2/health/ready"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      # First start downloads the model.
+      start_period: 30m
+    # Loading the vision-language model while Whisper also initialises the GPU can crash OVMS: one
+    # after the other (as in medical-scribe).
+    depends_on:
+      audio-analyzer:
+        condition: service_healthy
+
+  metrics-collector:
+    # performance-tools (intel-retail/performance-tools), as the other suite apps use it:
+    # CPU / GPU / NPU / memory / power over HTTP on :9000. Privileged with the host network and PID
+    # namespace because it reads the host's hardware counters in /sys and /proc.
+    image: intel/retail-benchmark:${TAG:-latest}
+    container_name: data-digitization-metrics-collector
+    restart: unless-stopped
+    privileged: true
+    pid: host
+    network_mode: "host"
+    environment:
+      - NPU_LOG=/tmp/results/npu_usage.csv
+      - RESULTS_DIR=/tmp/results
+      - QMASSA_CYCLE_SECONDS=180
+    volumes:
+      - ${METRICS_DIR:-./metrics}:/tmp/results
+      - /sys/devices:/sys/devices
+      - /dev/dri:/dev/dri:rw
+      - /sys/class/drm:/sys/class/drm:ro
+      - /sys/kernel/debug:/sys/kernel/debug:ro
+      - /proc:/proc

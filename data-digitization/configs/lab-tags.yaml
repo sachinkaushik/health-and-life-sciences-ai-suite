@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# The lab tag vocabulary: casual wording in a bench note ("looks cloudy") is mapped to one value per
+# category ("appearance: turbid"), and a reviewer can only pick these values. This is an example
+# vocabulary: replace it with the lab's own. Read for every observation, so edits apply without a
+# restart.
+
+categories:
+  appearance:
+    description: Clarity of the liquid
+    values: [clear, slightly turbid, turbid, opalescent]
+  colour:
+    description: Colour of the sample
+    values: [colourless, yellow, amber, brown, pink, red, green]
+  particles:
+    description: Visible particles or precipitate
+    values: [none, few, many]
+  foam:
+    description: Foam on the surface
+    values: [none, slight, heavy]
+  odour:
+    description: Smell noted at the bench
+    values: [none, unusual]
+  deviation:
+    description: Something that did not go to plan
+    values: [spill, contamination suspected, equipment issue, labelling issue, sampling delay]

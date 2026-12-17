@@ -1,0 +1,201 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="880" viewBox="0 0 1400 880" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <!-- SPDX-FileCopyrightText: (C) 2026 Intel Corporation -->
+  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <title>Data Digitization high-level architecture</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arrow-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/>
+    </marker>
+    <style>
+      .box { rx: 12; ry: 12; stroke-width: 1.6; }
+      .t { font-size: 15px; font-weight: 700; fill: #0f172a; }
+      .s { font-size: 12px; fill: #334155; }
+      .m { font-size: 11px; fill: #475569; font-family: Consolas, Menlo, monospace; }
+      .lbl { font-size: 11.5px; fill: #334155; }
+      .pill { font-size: 10.5px; font-weight: 700; fill: #fff; }
+    </style>
+  </defs>
+
+  <rect width="1400" height="880" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="30" y="42" font-size="24" font-weight="700" fill="#00285a">Data Digitization — High-Level Architecture</text>
+  <text x="30" y="66" font-size="13.5" fill="#475569">Standalone HLS suite app · Docker Compose (make up) · all AI on-device on Intel® Core™ Ultra (CPU · GPU · NPU)</text>
+
+  <!-- Edge device -->
+  <rect x="280" y="86" width="1100" height="770" rx="16" fill="#f5f7fa" stroke="#9aa5b1" stroke-width="1.5"/>
+  <text x="300" y="110" font-size="14" font-weight="700" fill="#334155">Edge device · Intel® Core™ Ultra · Ubuntu 24.04 · Docker</text>
+
+  <!-- Internal network -->
+  <rect x="300" y="124" width="880" height="556" rx="14" fill="none" stroke="#0068b5" stroke-width="1.4" stroke-dasharray="7 5"/>
+  <text x="318" y="146" font-size="12.5" font-weight="600" fill="#0068b5">Docker network “data-digitization” (internal: only the gateway publishes a port)</text>
+
+  <!-- Legend -->
+  <rect x="30" y="88" width="230" height="186" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="44" y="110" class="t" font-size="13">Legend</text>
+  <line x1="44" y1="130" x2="94" y2="130" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="102" y="134" class="lbl">HTTP / REST call</text>
+  <line x1="44" y1="154" x2="94" y2="154" stroke="#c0392b" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <text x="102" y="158" class="lbl">TPM signing</text>
+  <line x1="44" y1="178" x2="94" y2="178" stroke="#7c3aed" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arrow-purple)"/>
+  <text x="102" y="182" class="lbl">metrics</text>
+  <line x1="44" y1="202" x2="94" y2="202" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3 4" marker-end="url(#arrow-grey)"/>
+  <text x="102" y="206" class="lbl">storage on the host</text>
+  <rect x="44" y="222" width="34" height="18" rx="9" fill="#0068b5"/>
+  <text x="61" y="235" class="pill" text-anchor="middle">GPU</text>
+  <rect x="84" y="222" width="34" height="18" rx="9" fill="#475569"/>
+  <text x="101" y="235" class="pill" text-anchor="middle">CPU</text>
+  <text x="126" y="235" class="lbl">default device</text>
+  <rect x="44" y="248" width="34" height="16" rx="4" fill="none" stroke="#94a3b8" stroke-dasharray="4 3"/>
+  <text x="86" y="260" class="lbl">not built yet</text>
+
+  <!-- Scientist -->
+  <rect x="30" y="300" width="230" height="130" class="box" fill="#ffffff" stroke="#334155"/>
+  <text x="46" y="326" class="t">Scientist at the bench</text>
+  <text x="46" y="348" class="s">Browser on localhost / https</text>
+  <text x="46" y="372" class="s">· upload photo, scan or audio</text>
+  <text x="46" y="390" class="s">· record a voice note</text>
+  <text x="46" y="408" class="s">· take a photo · review · sign</text>
+
+  <!-- Future client -->
+  <rect x="30" y="470" width="230" height="110" class="box" fill="#ffffff" stroke="#94a3b8" stroke-dasharray="6 4"/>
+  <text x="46" y="496" class="t">Data Context Layer</text>
+  <text x="46" y="518" class="s">Would receive confirmed</text>
+  <text x="46" y="536" class="s">observations and supply the</text>
+  <text x="46" y="554" class="s">valid sample IDs</text>
+  <text x="46" y="610" class="m">GET /api/observations/{id}/record</text>
+  <text x="46" y="626" class="m">stand-in: configs/samples.csv</text>
+
+  <!-- gateway -->
+  <rect x="325" y="180" width="170" height="92" class="box" fill="#e8f1fb" stroke="#0068b5"/>
+  <text x="341" y="206" class="t">gateway</text>
+  <text x="341" y="226" class="s">nginx · published port</text>
+  <text x="341" y="250" class="m">127.0.0.1:8090</text>
+
+  <!-- ui -->
+  <rect x="325" y="340" width="170" height="110" class="box" fill="#e8f1fb" stroke="#0068b5"/>
+  <text x="341" y="366" class="t">ui</text>
+  <text x="341" y="386" class="s">Next.js · presentation</text>
+  <text x="341" y="408" class="s">Capture · Review</text>
+  <text x="341" y="426" class="s">Observations · System</text>
+
+  <!-- digitization-service -->
+  <rect x="545" y="175" width="350" height="330" class="box" fill="#fff7e6" stroke="#d97706"/>
+  <text x="563" y="202" class="t">digitization-service</text>
+  <text x="563" y="222" class="s">FastAPI · Data Digitization API · pipeline</text>
+  <rect x="843" y="186" width="38" height="18" rx="9" fill="#475569"/>
+  <text x="862" y="199" class="pill" text-anchor="middle">CPU</text>
+  <line x1="563" y1="234" x2="877" y2="234" stroke="#f1c27d" stroke-width="1"/>
+  <text x="563" y="256" class="s">1  Check upload by content · store original</text>
+  <text x="563" y="280" class="s">2  Render pages (EXIF upright, PDF to images)</text>
+  <text x="563" y="304" class="s">3  Text reading (OCR) · PP-OCRv6 on OpenVINO</text>
+  <text x="563" y="328" class="s">4  Compare OCR and vision-language readings</text>
+  <text x="563" y="352" class="s">5  Map text to lab tags (vocabulary only)</text>
+  <text x="563" y="376" class="s">6  Find sample ID in the sample registry</text>
+  <text x="563" y="400" class="s">7  Human review · edits go to review history</text>
+  <text x="563" y="424" class="s">8  Approve · sign the record (ECDSA P-256)</text>
+  <text x="563" y="448" class="s">9  Verify · signature, key, record, files</text>
+  <text x="563" y="484" class="m">SQLite + evidence files · tpm2-tools</text>
+
+  <!-- audio-analyzer -->
+  <rect x="960" y="180" width="205" height="104" class="box" fill="#e9f7ef" stroke="#2e8b57"/>
+  <text x="976" y="206" class="t">audio-analyzer</text>
+  <rect x="1113" y="192" width="38" height="18" rx="9" fill="#0068b5"/>
+  <text x="1132" y="205" class="pill" text-anchor="middle">GPU</text>
+  <text x="976" y="228" class="s">OEP · speech to text</text>
+  <text x="976" y="246" class="s">Whisper on OpenVINO</text>
+  <text x="976" y="268" class="m">whisper-large-v3-turbo</text>
+
+  <!-- ovms -->
+  <rect x="960" y="335" width="205" height="122" class="box" fill="#e9f7ef" stroke="#2e8b57"/>
+  <text x="976" y="361" class="t">ovms</text>
+  <rect x="1113" y="347" width="38" height="18" rx="9" fill="#0068b5"/>
+  <text x="1132" y="360" class="pill" text-anchor="middle">GPU</text>
+  <text x="976" y="383" class="s">OpenVINO Model Server</text>
+  <text x="976" y="401" class="s">Vision-language model: reads</text>
+  <text x="976" y="419" class="s">the page, suggests lab tags</text>
+  <text x="976" y="441" class="m">Qwen3-VL-4B-Instruct int4</text>
+
+  <!-- metrics-collector -->
+  <rect x="1200" y="180" width="165" height="104" class="box" fill="#f3e8ff" stroke="#7c3aed"/>
+  <text x="1214" y="206" class="t">metrics-collector</text>
+  <text x="1214" y="228" class="s">performance-tools</text>
+  <text x="1214" y="246" class="s">CPU · GPU · NPU ·</text>
+  <text x="1214" y="264" class="s">memory · power</text>
+  <text x="1214" y="300" class="m">host network :9000</text>
+
+  <!-- TPM -->
+  <rect x="1200" y="345" width="165" height="112" class="box" fill="#fdecea" stroke="#c0392b"/>
+  <text x="1214" y="371" class="t">TPM 2.0</text>
+  <text x="1214" y="393" class="s">Signing key never</text>
+  <text x="1214" y="411" class="s">leaves the chip</text>
+  <text x="1214" y="435" class="m">/dev/tpmrm0</text>
+
+  <!-- Storage row -->
+  <rect x="325" y="704" width="250" height="132" class="box" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="341" y="730" class="t">configs/</text>
+  <text x="341" y="752" class="s">model-config.yaml · models, devices</text>
+  <text x="341" y="770" class="s">app-config.yaml · limits, signing</text>
+  <text x="341" y="788" class="s">lab-tags.yaml · tag vocabulary</text>
+  <text x="341" y="806" class="s">samples.csv · sample registry</text>
+  <text x="341" y="826" class="m">read-only in every service</text>
+
+  <rect x="595" y="704" width="280" height="132" class="box" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="611" y="730" class="t">data/evidence-store/</text>
+  <text x="611" y="752" class="s">observations.db · records, review history</text>
+  <text x="611" y="770" class="s">evidence/&lt;id&gt;/original.* · as uploaded</text>
+  <text x="611" y="788" class="s">evidence/&lt;id&gt;/pages/ · page images</text>
+  <text x="611" y="806" class="s">keys/ · TPM-wrapped signing key</text>
+  <text x="611" y="826" class="m">lab records: protect and back up</text>
+
+  <rect x="895" y="704" width="270" height="132" class="box" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="911" y="730" class="t">models/</text>
+  <text x="911" y="752" class="s">speech-to-text/ · Whisper + export</text>
+  <text x="911" y="770" class="s">vision-language/ · Qwen3-VL</text>
+  <text x="911" y="788" class="s">ocr/ · PP-OCRv6 detection, recognition</text>
+  <text x="911" y="826" class="m">downloaded on first start (~5 GB)</text>
+
+  <rect x="1200" y="704" width="165" height="132" class="box" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="1214" y="730" class="t">Intel® hardware</text>
+  <text x="1214" y="752" class="s">CPU · OCR</text>
+  <text x="1214" y="770" class="s">GPU · Whisper, VLM</text>
+  <text x="1214" y="788" class="s">NPU · optional</text>
+  <text x="1214" y="806" class="s">PTT · TPM 2.0</text>
+
+  <!-- Arrows: requests -->
+  <path d="M260,365 H295 V226 H325" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M260,525 H295 V365" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3 4"/>
+  <line x1="410" y1="272" x2="410" y2="340" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="418" y="310" class="lbl">/</text>
+  <line x1="495" y1="226" x2="545" y2="226" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="520" y="218" class="lbl" text-anchor="middle">/api</text>
+  <line x1="895" y1="232" x2="960" y2="232" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="927" y="224" class="lbl" text-anchor="middle">audio</text>
+  <line x1="895" y1="396" x2="960" y2="396" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="927" y="388" class="lbl" text-anchor="middle">image</text>
+  <text x="927" y="413" class="lbl" text-anchor="middle">text</text>
+
+  <!-- Arrow: signing -->
+  <path d="M895,484 H1282 V457" fill="none" stroke="#c0392b" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <text x="903" y="502" class="lbl">sign the approved record</text>
+
+  <!-- Arrow: metrics -->
+  <path d="M720,175 V160 H1282 V180" fill="none" stroke="#7c3aed" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arrow-purple)"/>
+  <text x="1000" y="174" class="lbl">/metrics, /platform-info</text>
+
+  <!-- Arrows: storage -->
+  <line x1="620" y1="505" x2="470" y2="704" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3 4" marker-end="url(#arrow-grey)"/>
+  <line x1="735" y1="505" x2="735" y2="704" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3 4" marker-end="url(#arrow-grey)"/>
+  <line x1="850" y1="505" x2="960" y2="704" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3 4" marker-end="url(#arrow-grey)"/>
+  <line x1="1062" y1="457" x2="1062" y2="704" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3 4" marker-end="url(#arrow-grey)"/>
+  <path d="M1165,270 H1176 V560 H1110 V704" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="3 4" marker-end="url(#arrow-grey)"/>
+</svg>
