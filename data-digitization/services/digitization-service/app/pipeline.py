@@ -161,6 +161,10 @@ async def _run(observation_id: str) -> None:
         draft["timings"]["total_seconds"] = round(time.perf_counter() - started, 2)
 
         sample = samples.resolve(draft["text"], observation["sample_hint"])
+        if observation["sample_hint"]:
+            sample_source = observation["sample_source"]
+        else:
+            sample_source = "note" if sample["sample_id"] else None
         store.update(
             observation_id,
             event=("system", "extracted", {"models": records.models_used(observation["source_kind"]), "sample_id": sample["sample_id"], "tags": tags}),
@@ -168,6 +172,7 @@ async def _run(observation_id: str) -> None:
             warnings=warnings,
             tags=tags,
             sample_id=sample["sample_id"],
+            sample_source=sample_source,
             sample_suggestions=sample["suggestions"],
             **draft,
         )

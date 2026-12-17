@@ -12,14 +12,14 @@ import dataclasses
 import logging
 import re
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import AfterValidator, BaseModel, Field
 
-from . import clients, config, documents, ocr, pipeline, records, samples, signing, store, tags
+from . import clients, config, documents, labels, ocr, pipeline, records, samples, signing, store, tags
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 # httpx logs every request URL at INFO: status polls, and download links that carry access tokens.
@@ -95,6 +95,18 @@ def _public(observation: dict[str, Any], verification: bool = False) -> dict[str
     return out
 
 
+async def _read_upload(file: UploadFile) -> tuple[bytes, documents.Source]:
+    data = await file.read(config.MAX_UPLOAD_BYTES + 1)
+    if len(data) > config.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f"The file is larger than {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+    if not data:
+        raise HTTPException(400, "The file is empty")
+    try:
+        return data, await asyncio.to_thread(documents.inspect, file.filename or "upload", data)
+    except documents.Rejected as exc:
+        raise HTTPException(415, str(exc)) from None
+
+
 def _in_review(observation_id: str) -> dict[str, Any]:
     observation = store.get(observation_id)
     if observation["status"] != "review":
@@ -139,6 +151,15 @@ async def list_samples() -> list[dict[str, str]]:
     return [samples.as_dict(s) for s in samples.registry()]
 
 
+@app.post("/api/samples/scan")
+async def scan_sample(file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    """Reads the sample ID from a photo of a tube label: a barcode, else the printed text."""
+    data, source = await _read_upload(file)
+    if source.kind != "image":
+        raise HTTPException(415, "Scan a photo of the label")
+    return await asyncio.to_thread(labels.read, data)
+
+
 # ------------------------------------------------------------- observations --
 @app.get("/api/observations")
 async def list_observations(
@@ -154,24 +175,17 @@ async def capture(
     file: Annotated[UploadFile, File()],
     language: Annotated[str, Form(pattern="^[a-z]{2,8}$")] = config.STT_LANGUAGE,
     sample_id: Annotated[str | None, Form(max_length=64)] = None,
+    sample_source: Annotated[Literal["scanned", "typed"], Form()] = "typed",
     captured_by: Annotated[str, Form(max_length=100)] = "",
 ) -> dict[str, Any]:
     """Stores a photo, scan or voice note as evidence and starts reading it; poll the observation."""
-    data = await file.read(config.MAX_UPLOAD_BYTES + 1)
-    if len(data) > config.MAX_UPLOAD_BYTES:
-        raise HTTPException(413, f"The file is larger than {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
-    if not data:
-        raise HTTPException(400, "The file is empty")
-    try:
-        source = await asyncio.to_thread(documents.inspect, file.filename or "upload", data)
-    except documents.Rejected as exc:
-        raise HTTPException(415, str(exc)) from None
+    data, source = await _read_upload(file)
     try:
         actor = _person(captured_by)
     except ValueError:
         actor = "unknown"
     observation = await asyncio.to_thread(
-        store.create, dataclasses.asdict(source), data, language, (sample_id or "").strip() or None, actor
+        store.create, dataclasses.asdict(source), data, language, (sample_id or "").strip() or None, sample_source, actor
     )
     pipeline.start(observation["id"])
     return _public(observation)
@@ -188,13 +202,15 @@ class Edit(BaseModel):
     text: str | None = Field(default=None, max_length=20000)
     tags: dict[str, str] | None = None
     sample_id: str | None = Field(default=None, max_length=64)
+    # How the reviewer entered sample_id.
+    sample_source: Literal["scanned", "typed"] = "typed"
 
 
 @app.patch("/api/observations/{observation_id}")
 async def edit_observation(observation_id: ObservationId, body: Edit) -> dict[str, Any]:
     """A reviewer's corrections; each changed field goes into the review history, old and new."""
     observation = _in_review(observation_id)
-    fields = body.model_dump(exclude_unset=True, exclude={"reviewer"})
+    fields = body.model_dump(exclude_unset=True, exclude={"reviewer", "sample_source"})
     if "tags" in fields:
         try:
             fields["tags"] = tags.validate(fields["tags"] or {}, strict=True)
@@ -204,6 +220,9 @@ async def edit_observation(observation_id: ObservationId, body: Edit) -> dict[st
         typed = (fields["sample_id"] or "").strip()
         known = samples.find(typed)
         fields["sample_id"] = known.sample_id if known else typed or None
+        # Scanning the label of the ID already there confirms it: that is recorded too.
+        if fields["sample_id"] != observation["sample_id"] or body.sample_source == "scanned":
+            fields["sample_source"] = body.sample_source if fields["sample_id"] else None
     if fields.get("text") is None:
         fields.pop("text", None)
     changes = {k: {"from": observation[k], "to": v} for k, v in fields.items() if observation[k] != v}

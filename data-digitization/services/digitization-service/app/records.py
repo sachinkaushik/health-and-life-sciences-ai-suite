@@ -43,6 +43,8 @@ def build(observation: dict[str, Any], history: list[dict[str, Any]], source_sha
         "schema": SCHEMA,
         "observation_id": observation["id"],
         "sample_id": observation["sample_id"],
+        # How the sample ID was entered: scanned (tube label) | typed | note (found in the text).
+        "sample_source": observation["sample_source"],
         "batch_id": observation["batch_id"],
         "text": observation["text"],
         "tags": observation["tags"],
@@ -96,7 +98,10 @@ def verify(observation: dict[str, Any]) -> dict[str, Any]:
         },
         {
             "name": "record",
-            "ok": all(same(k) for k in ("observation_id", "sample_id", "batch_id", "text", "tags", "reviewed_by", "approved_at")),
+            "ok": all(
+                same(k)
+                for k in ("observation_id", "sample_id", "sample_source", "batch_id", "text", "tags", "reviewed_by", "approved_at")
+            ),
             "detail": "Text, tags, sample link, reviewer and approval time are as signed",
         },
         {

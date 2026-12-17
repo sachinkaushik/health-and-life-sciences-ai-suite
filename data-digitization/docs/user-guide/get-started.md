@@ -56,6 +56,9 @@ The sample registry [configs/samples.csv](../../configs/samples.csv) ships with 
 For a voice note, choose **Record voice**, say for example "Sample S 13 looks clear, no particles",
 and choose **Stop and send**.
 
+When the note does not name its sample, choose **Scan label** next to the Sample ID field (on
+**Capture** or at review) and show the tube's barcode or printed ID to the camera, or type the ID.
+
 ## 5. Make it yours
 
 - Replace [configs/samples.csv](../../configs/samples.csv) with the lab's sample and batch IDs.

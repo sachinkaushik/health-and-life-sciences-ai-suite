@@ -2,66 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client'
 
-import { ArrowRight, Camera, FileText, FlaskConical, Image as ImageIcon, LoaderCircle, Mic, ShieldCheck, Square, Upload, X } from 'lucide-react'
+import { ArrowRight, Camera, FileText, FlaskConical, Image as ImageIcon, LoaderCircle, Mic, ShieldCheck, Square, Upload } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
-import { api, type AppConfig, formatTime, LANGUAGES, type Observation, SOURCE_LABEL, STATUS, TONE_PILL } from '@/lib/api'
-import { mediaAvailable, photoFrom, type Recording, recordVoice } from '@/lib/media'
+import { CameraDialog } from '@/components/camera-dialog'
+import { ScanSampleButton } from '@/components/scan-sample'
+import { api, type AppConfig, formatTime, LANGUAGES, type Observation, type SampleEntry, sampleKey, SOURCE_LABEL, STATUS, TONE_PILL } from '@/lib/api'
+import { mediaAvailable, type Recording, recordVoice } from '@/lib/media'
 import { usePerson } from '@/lib/person'
 import { usePolling } from '@/lib/use-polling'
 
 const SOURCE_ICON = { image: ImageIcon, pdf: FileText, audio: Mic }
-
-function CameraDialog({ onPhoto, onClose }: { onPhoto: (file: File) => void; onClose: () => void }) {
-  const video = useRef<HTMLVideoElement>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [live, setLive] = useState(false)
-
-  useEffect(() => {
-    let stream: MediaStream | undefined
-    let closed = false
-    navigator.mediaDevices
-      // The rear camera on a tablet or phone; any camera on a PC.
-      .getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } })
-      .then((s) => {
-        if (closed) return s.getTracks().forEach((t) => t.stop())
-        stream = s
-        if (video.current) video.current.srcObject = s
-      })
-      .catch(() => setError('The camera could not be opened. Allow camera access for this page, or upload a photo instead.'))
-    return () => {
-      closed = true
-      stream?.getTracks().forEach((t) => t.stop())
-    }
-  }, [])
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4" role="dialog" aria-modal="true" aria-label="Take a photo">
-      <div className="card w-full max-w-3xl p-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold">Take a photo of the bench note</h2>
-          <button className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100" onClick={onClose} aria-label="Close">
-            <X className="size-4" />
-          </button>
-        </div>
-        {error ? (
-          <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{error}</p>
-        ) : (
-          <video ref={video} autoPlay playsInline muted onPlaying={() => setLive(true)} className="mt-3 aspect-video w-full rounded-lg bg-slate-900 object-contain" />
-        )}
-        <div className="mt-4 flex justify-end gap-2">
-          <button className="btn btn-outline" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn btn-primary" disabled={!live} onClick={() => video.current && photoFrom(video.current).then(onPhoto)}>
-            <Camera className="size-4" aria-hidden /> Use this photo
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
 
 export default function CapturePage() {
   const router = useRouter()
@@ -74,6 +26,7 @@ export default function CapturePage() {
   }, [])
 
   const [sampleId, setSampleId] = useState('')
+  const [sampleSource, setSampleSource] = useState<SampleEntry>('typed')
   const [language, setLanguage] = useState('auto')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -98,7 +51,7 @@ export default function CapturePage() {
     setBusy(true)
     setError(null)
     try {
-      const observation = await api.capture(file, { language, sampleId, capturedBy: person })
+      const observation = await api.capture(file, { language, sampleId: sampleId.trim(), sampleSource, capturedBy: person })
       router.push(`/observations/${observation.id}`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The upload failed')
@@ -124,6 +77,7 @@ export default function CapturePage() {
 
   const list = observations.data ?? []
   const open = list.filter((o) => o.status === 'review' || o.status === 'processing' || o.status === 'error')
+  const sample = (samples.data ?? []).find((s) => sampleKey(s.sample_id) === sampleKey(sampleId))
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -157,17 +111,35 @@ export default function CapturePage() {
         <div className="mt-3 grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label" htmlFor="sample">
-              Sample (optional)
+              Sample ID (optional)
             </label>
-            <select id="sample" className="field" value={sampleId} onChange={(e) => setSampleId(e.target.value)}>
-              <option value="">Find the sample ID in the note</option>
-              {(samples.data ?? []).map((s) => (
-                <option key={s.sample_id} value={s.sample_id}>
-                  {s.sample_id} · batch {s.batch_id}
-                  {s.description ? ` · ${s.description}` : ''}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <input
+                id="sample"
+                className="field"
+                value={sampleId}
+                onChange={(e) => {
+                  setSampleId(e.target.value)
+                  setSampleSource('typed')
+                }}
+                placeholder="Scan the tube label, or type the ID"
+                maxLength={64}
+              />
+              <ScanSampleButton
+                disabled={busy}
+                onResult={(result) => {
+                  setSampleId(result.sample_id ?? '')
+                  setSampleSource('scanned')
+                }}
+              />
+            </div>
+            <p className={`mt-1 text-xs ${!sampleId.trim() ? 'text-slate-500' : sample ? 'text-emerald-700' : 'text-red-700'}`}>
+              {!sampleId.trim()
+                ? 'Left empty, the sample ID is looked for in the note.'
+                : sample
+                  ? `${sampleSource === 'scanned' ? 'Scanned' : 'Typed'} · in the registry · batch ${sample.batch_id}${sample.description ? ` · ${sample.description}` : ''}`
+                  : 'This ID is not in the sample registry. It can be corrected at review.'}
+            </p>
           </div>
           <div>
             <label className="label" htmlFor="language">
@@ -260,6 +232,8 @@ export default function CapturePage() {
 
       {camera && (
         <CameraDialog
+          title="Take a photo of the bench note"
+          action="Use this photo"
           onClose={() => setCamera(false)}
           onPhoto={(file) => {
             setCamera(false)

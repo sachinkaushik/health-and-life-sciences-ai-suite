@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import clients, ocr, pipeline, signing, store
+from app import clients, labels, ocr, pipeline, signing, store
 from app.main import app
 
 REVIEWER = {"reviewer": "Scientist A"}
@@ -40,6 +40,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.setattr(clients, "transcribe", transcribe)
     monkeypatch.setattr(pipeline, "_ocr_page", lambda _: ("S-1Z looks cloudy, slight yellow tint", [0.9]))
     monkeypatch.setattr(ocr, "warm_up", lambda: None)
+    monkeypatch.setattr(labels, "_printed_text", lambda _: "")
     with TestClient(app) as test_client:
         yield test_client
 
@@ -165,6 +166,81 @@ def test_a_record_signed_with_a_foreign_key_is_detected(client: TestClient) -> N
         conn.execute("UPDATE observations SET public_key = ? WHERE id = ?", (foreign, approved["id"]))
     failed = [c["name"] for c in client.get(f"/api/observations/{approved['id']}/verification").json()["checks"] if not c["ok"]]
     assert "key" in failed and "signature" in failed
+
+
+def _label(text: str, barcode_format: str = "QRCode") -> bytes:
+    """A photo of a tube label carrying `text` as a barcode."""
+    import numpy as np
+    import zxingcpp
+
+    code = np.array(zxingcpp.write_barcode(getattr(zxingcpp.BarcodeFormat, barcode_format), text, width=300, height=120))
+    photo = Image.new("L", (800, 500), 255)
+    photo.paste(Image.fromarray(code), (200, 150))
+    out = io.BytesIO()
+    photo.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _scan(client: TestClient, data: bytes, name: str = "label.png") -> dict[str, Any]:
+    response = client.post("/api/samples/scan", files={"file": (name, data)})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.filterwarnings("ignore:write_barcode:DeprecationWarning")
+class TestLabelScan:
+    @pytest.mark.parametrize("barcode_format", ["QRCode", "Code128", "DataMatrix"])
+    def test_a_barcode_gives_the_sample_and_its_batch(self, client: TestClient, barcode_format: str) -> None:
+        result = _scan(client, _label("S-12", barcode_format))
+        assert (result["sample_id"], result["valid"], result["batch_id"], result["method"]) == ("S-12", True, "B-7", "barcode")
+
+    def test_a_barcode_that_is_not_in_the_registry_is_reported_as_read(self, client: TestClient) -> None:
+        result = _scan(client, _label("S-99"))
+        assert (result["sample_id"], result["valid"], result["batch_id"], result["method"]) == ("S-99", False, None, "barcode")
+
+    def test_a_printed_label_is_read_as_text(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(labels, "_printed_text", lambda _: "Sample S 13\nRun 7")
+        result = _scan(client, _photo(), "label.jpg")
+        assert (result["sample_id"], result["valid"], result["method"]) == ("S-13", True, "text")
+
+    def test_a_misread_printed_id_is_reported_rather_than_a_barcode_that_is_no_id(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(labels, "_printed_text", lambda _: "1S-10")
+        result = _scan(client, _label("https://example.com/x"))
+        assert (result["sample_id"], result["valid"], result["method"], result["suggestions"]) == ("1S-10", False, "text", ["S-10"])
+
+    def test_a_photo_with_no_label_gives_no_sample(self, client: TestClient) -> None:
+        result = _scan(client, _photo(), "label.jpg")
+        assert (result["sample_id"], result["valid"], result["method"]) == (None, False, None)
+
+    def test_only_a_photo_can_be_scanned(self, client: TestClient) -> None:
+        assert client.post("/api/samples/scan", files={"file": ("voice.webm", b"\x1a\x45\xdf\xa3" + b"\0" * 64)}).status_code == 415
+        assert client.post("/api/samples/scan", files={"file": ("label.png", b"not an image")}).status_code == 415
+
+
+def test_how_the_sample_id_was_entered_is_recorded_and_signed(client: TestClient) -> None:
+    from_note = _capture(client)
+    assert from_note["sample_source"] == "note"
+    url = f"/api/observations/{from_note['id']}"
+
+    typed = client.patch(url, json={**REVIEWER, "sample_id": "S-13"}).json()
+    assert (typed["sample_id"], typed["sample_source"]) == ("S-13", "typed")
+    text_only = client.patch(url, json={**REVIEWER, "text": "S-13 looks cloudy", "sample_id": "S-13"}).json()
+    assert text_only["sample_source"] == "typed"
+    confirmed = client.patch(url, json={**REVIEWER, "sample_id": "S-13", "sample_source": "scanned"}).json()
+    assert confirmed["sample_source"] == "scanned"
+    assert confirmed["history"][-1]["details"] == {"sample_source": {"from": "typed", "to": "scanned"}}
+
+    assert client.post(f"{url}/approve", json=REVIEWER).status_code == 200
+    assert '"sample_source":"scanned"' in client.get(f"{url}/record").json()["signed_record"]
+
+    scanned_at_capture = _capture(client, sample_id="S-10", sample_source="scanned")
+    assert (scanned_at_capture["sample_id"], scanned_at_capture["sample_source"]) == ("S-10", "scanned")
+    with sqlite3.connect(store.DB_PATH) as conn:
+        conn.execute("UPDATE observations SET sample_source = 'typed' WHERE id = ?", (from_note["id"],))
+    failed = [c["name"] for c in client.get(f"{url}/verification").json()["checks"] if not c["ok"]]
+    assert failed == ["record"]
 
 
 def test_a_rejected_draft_is_kept_unsigned_and_can_be_deleted(client: TestClient) -> None:

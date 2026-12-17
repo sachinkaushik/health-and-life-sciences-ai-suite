@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS observations (
     tags TEXT NOT NULL DEFAULT '{}',
     sample_id TEXT,
     sample_hint TEXT,
+    sample_source TEXT,
     sample_suggestions TEXT NOT NULL DEFAULT '[]',
     batch_id TEXT,
     timings TEXT NOT NULL DEFAULT '{}',
@@ -76,7 +77,7 @@ CREATE INDEX IF NOT EXISTS review_events_observation ON review_events(observatio
 _JSON_COLUMNS = ("warnings", "readings", "comparison", "tags", "sample_suggestions", "timings")
 _UPDATABLE = {
     "status", "error", "warnings", "pages", "readings", "comparison", "text", "tags", "sample_id",
-    "sample_suggestions", "batch_id", "timings", "reviewed_by", "approved_at", "signed_payload",
+    "sample_source", "sample_suggestions", "batch_id", "timings", "reviewed_by", "approved_at", "signed_payload",
     "signature", "signature_algorithm", "signature_provider", "public_key",
 }  # fmt: skip
 
@@ -104,6 +105,10 @@ def init_db() -> None:
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     with _db() as conn:
         conn.executescript(SCHEMA)
+        # A store made before sample_source existed: its sample IDs all came from the note.
+        if "sample_source" not in {row["name"] for row in conn.execute("PRAGMA table_info(observations)")}:
+            conn.execute("ALTER TABLE observations ADD COLUMN sample_source TEXT")
+            conn.execute("UPDATE observations SET sample_source = 'note' WHERE sample_id IS NOT NULL")
 
 
 def _out(row: sqlite3.Row) -> dict[str, Any]:
@@ -114,8 +119,11 @@ def _out(row: sqlite3.Row) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------- observations --
-def create(source: dict[str, Any], data: bytes, language: str, sample_hint: str | None, actor: str) -> dict[str, Any]:
-    """Stores the original file and a new observation in `processing`."""
+def create(
+    source: dict[str, Any], data: bytes, language: str, sample_hint: str | None, sample_source: str, actor: str
+) -> dict[str, Any]:
+    """Stores the original file and a new observation in `processing`. `sample_source` says how the
+    person gave `sample_hint`: scanned | typed."""
     observation_id = uuid.uuid4().hex
     folder = EVIDENCE_DIR / observation_id
     folder.mkdir(parents=True)
@@ -126,11 +134,12 @@ def create(source: dict[str, Any], data: bytes, language: str, sample_hint: str 
     with _db() as conn:
         conn.execute(
             "INSERT INTO observations (id, status, source_kind, source_name, source_file, source_media_type, "
-            "source_sha256, source_size, language, pages, sample_hint, created_at, updated_at) "
-            "VALUES (?, 'processing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "source_sha256, source_size, language, pages, sample_hint, sample_source, created_at, updated_at) "
+            "VALUES (?, 'processing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 observation_id, source["kind"], source["name"], file_name, source["media_type"],
-                digest, len(data), language, source["pages"], sample_hint, stamp, stamp,
+                digest, len(data), language, source["pages"], sample_hint,
+                sample_source if sample_hint else None, stamp, stamp,
             ),  # fmt: skip
         )
         _add_event(conn, observation_id, actor, "captured", {"file": source["name"], "sha256": digest})

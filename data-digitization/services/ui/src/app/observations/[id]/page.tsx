@@ -28,15 +28,16 @@ import {
   type HistoryEvent,
   type Observation,
   type Sample,
+  type SampleEntry,
+  SAMPLE_SOURCE_LABEL,
+  sampleKey,
   SOURCE_LABEL,
   STATUS,
   TONE_PILL,
   type Verification,
 } from '@/lib/api'
+import { ScanSampleButton } from '@/components/scan-sample'
 import { usePerson } from '@/lib/person'
-
-/** As the service compares sample IDs: S-12, s12 and "S 12" are the same. */
-const sampleKey = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '')
 
 function Original({ observation }: { observation: Observation }) {
   const base = `/api/observations/${observation.id}`
@@ -109,8 +110,9 @@ function describe(event: HistoryEvent): string {
       return `Read by the AI models${d.sample_id ? `; proposed sample ${String(d.sample_id)}` : ''}`
     case 'edited':
       return `Changed ${Object.keys(d)
+        .filter((k) => k !== 'sample_source')
         .map((k) => (k === 'sample_id' ? 'sample' : k))
-        .join(', ')}`
+        .join(', ') || 'how the sample ID was entered'}`
     case 'tags suggested':
       return 'Asked for the tags to be suggested again'
     case 'approved':
@@ -227,6 +229,7 @@ export default function ObservationPage() {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<Record<string, string>>({})
   const [sampleId, setSampleId] = useState('')
+  const [sampleSource, setSampleSource] = useState<SampleEntry>('typed')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [rejecting, setRejecting] = useState(false)
@@ -237,6 +240,7 @@ export default function ObservationPage() {
     setText(next.text)
     setTags(next.tags)
     setSampleId(next.sample_id ?? '')
+    setSampleSource('typed')
   }, [])
 
   useEffect(() => {
@@ -276,8 +280,14 @@ export default function ObservationPage() {
 
   const inReview = observation.status === 'review'
   const sample = samples.find((s) => sampleKey(s.sample_id) === sampleKey(sampleId))
+  const sampleChanged = sampleId !== (observation.sample_id ?? '')
+  // A scan of the ID already there confirms it, which is saved too.
+  const sampleEntry = sampleChanged || sampleSource === 'scanned' ? sampleSource : observation.sample_source
   const dirty =
-    text !== observation.text || JSON.stringify(tags) !== JSON.stringify(observation.tags) || sampleId !== (observation.sample_id ?? '')
+    text !== observation.text ||
+    JSON.stringify(tags) !== JSON.stringify(observation.tags) ||
+    sampleChanged ||
+    sampleEntry !== observation.sample_source
   const blockers = [
     !person.trim() && 'enter your name',
     !text.trim() && 'the observation has no text',
@@ -297,7 +307,7 @@ export default function ObservationPage() {
       setBusy(null)
     }
   }
-  const save = () => api.edit(observation.id, { reviewer: person.trim(), text, tags, sample_id: sampleId })
+  const save = () => api.edit(observation.id, { reviewer: person.trim(), text, tags, sample_id: sampleId, sample_source: sampleSource })
   /** Tags are suggested for, and approval signs, what is saved: unsaved corrections go first. */
   const afterSaving = (action: () => Promise<Observation>) => async () => {
     if (dirty) await save()
@@ -405,15 +415,27 @@ export default function ObservationPage() {
                 <label className="label" htmlFor="sample-id">
                   Sample ID
                 </label>
-                <div className="flex items-center gap-2">
-                  <input id="sample-id" className="field max-w-48" list="samples" value={sampleId} onChange={(e) => setSampleId(e.target.value)} readOnly={!inReview} maxLength={64} />
-                  <datalist id="samples">
-                    {samples.map((s) => (
-                      <option key={s.sample_id} value={s.sample_id}>
-                        batch {s.batch_id} · {s.description}
-                      </option>
-                    ))}
-                  </datalist>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    id="sample-id"
+                    className="field max-w-48"
+                    value={sampleId}
+                    onChange={(e) => {
+                      setSampleId(e.target.value)
+                      setSampleSource('typed')
+                    }}
+                    readOnly={!inReview}
+                    maxLength={64}
+                  />
+                  {inReview && (
+                    <ScanSampleButton
+                      disabled={!!busy}
+                      onResult={(result) => {
+                        setSampleId(result.sample_id ?? '')
+                        setSampleSource('scanned')
+                      }}
+                    />
+                  )}
                   {inReview ? (
                     sample ? (
                       <span className="inline-flex items-center gap-1 text-sm text-emerald-700">
@@ -429,6 +451,7 @@ export default function ObservationPage() {
                   )}
                 </div>
                 {sample?.description && <p className="mt-1 text-xs text-slate-500">{sample.description}</p>}
+                {sampleId && sampleEntry && <p className="mt-1 text-xs text-slate-500">{SAMPLE_SOURCE_LABEL[sampleEntry]}</p>}
                 {inReview && !sample && observation.sample_suggestions.length > 0 && (
                   <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                     Did you mean

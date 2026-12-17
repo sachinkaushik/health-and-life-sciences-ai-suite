@@ -63,7 +63,7 @@
   <text x="46" y="326" class="t">Scientist at the bench</text>
   <text x="46" y="348" class="s">Browser on localhost / https</text>
   <text x="46" y="372" class="s">· upload photo, scan or audio</text>
-  <text x="46" y="390" class="s">· record a voice note</text>
+  <text x="46" y="390" class="s">· record a voice note · scan label</text>
   <text x="46" y="408" class="s">· take a photo · review · sign</text>
 
   <!-- Future client -->
@@ -100,7 +100,7 @@
   <text x="563" y="304" class="s">3  Text reading (OCR) · PP-OCRv6 on OpenVINO</text>
   <text x="563" y="328" class="s">4  Compare OCR and vision-language readings</text>
   <text x="563" y="352" class="s">5  Map text to lab tags (vocabulary only)</text>
-  <text x="563" y="376" class="s">6  Find sample ID in the sample registry</text>
+  <text x="563" y="376" class="s">6  Sample ID: scan tube label, typed, or in note</text>
   <text x="563" y="400" class="s">7  Human review · edits go to review history</text>
   <text x="563" y="424" class="s">8  Approve · sign the record (ECDSA P-256)</text>
   <text x="563" y="448" class="s">9  Verify · signature, key, record, files</text>

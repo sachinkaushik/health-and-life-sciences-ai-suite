@@ -79,13 +79,14 @@ software key.
 ## Using it
 
 1. **Capture**: upload a photo, a scan (image or PDF) or a recording, record a voice note, or take a
-   photo with the camera. Optionally pick the sample first; otherwise the sample ID is looked for in
-   the note.
+   photo with the camera. Optionally give the sample first: **Scan label** reads the barcode or
+   printed ID on the tube, or type the ID. Left empty, the sample ID is looked for in the note.
 2. **Review**: the original is shown next to what was read from it.
    - For a photo or scan, text reading (OCR) and the vision-language model each read the page; the
      words where they differ are highlighted, with both readings.
-   - Correct the text, the lab tags and the sample ID. A sample ID that is not in the registry is
-     marked, with the nearest valid IDs offered.
+   - Correct the text, the lab tags and the sample ID (scan the tube label, or type it). A sample
+     ID that is not in the registry is marked, with the nearest valid IDs offered. How the ID was
+     entered (scanned, typed, or found in the note) is kept with the record.
 3. **Approve and sign**: needs your name, some text and a sample ID from the registry. The record is
    signed and from then on read-only. **Reject** sets a draft aside without signing it.
 4. **Observations**: every observation with its status, sample, reviewer and signature. Each
@@ -179,6 +180,10 @@ curl localhost:8090/api/observations/<id>/verification                          
 - **Handwriting accuracy is not measured.** The pipeline was run end to end on synthetic notebook
   pages in a printed italic font and on a synthetic voice note, which both readers got right. That
   says nothing about real handwriting: there is no test set, no accuracy target, and no fine-tuning.
+- **Label scanning is untested on real tubes.** It read generated labels (QR, Code 128, DataMatrix,
+  and printed text) on a flat grey background. Curved tubes, glare, small or frosted labels and the
+  lab's actual label format have not been tried, and the live camera path was not exercised. Printed
+  text next to a barcode was misread once (`S-10` as `1S-10`); such a reading is shown, not used.
 - **Lab tags are suggestions.** On eight trial notes the 4B model usually picked the stated values,
   but it also inferred a value the note did not state and missed one that it did. The reviewer sets
   the final tags.

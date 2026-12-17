@@ -40,6 +40,8 @@ export interface Observation {
   text: string
   tags: Record<string, string>
   sample_id: string | null
+  /** How the sample ID was entered: from the tube label, by hand, or found in the note. */
+  sample_source: 'scanned' | 'typed' | 'note' | null
   sample_valid: boolean
   sample_suggestions: string[]
   batch_id: string | null
@@ -62,6 +64,19 @@ export interface Sample {
   batch_id: string
   description: string
 }
+
+/** What a tube label says. `sample_id` is set whenever the label carries an ID; `valid` says
+ * whether it is in the sample registry. */
+export interface ScanResult {
+  sample_id: string | null
+  valid: boolean
+  batch_id: string | null
+  method: 'barcode' | 'text' | null
+  read: string
+  suggestions: string[]
+}
+
+export type SampleEntry = 'scanned' | 'typed'
 
 export interface ServiceState {
   id: string
@@ -133,21 +148,31 @@ export const api = {
   config: () => request<AppConfig>('/config'),
   metrics: () => request<{ available: boolean; metrics?: unknown; platform?: unknown }>('/metrics'),
   samples: () => request<Sample[]>('/samples'),
+  scanSample: (photo: File) => {
+    const form = new FormData()
+    form.append('file', photo, photo.name)
+    return request<ScanResult>('/samples/scan', { method: 'POST', body: form })
+  },
   observations: (filter: { status?: string; sample_id?: string } = {}) => {
     const query = new URLSearchParams(Object.entries(filter).filter(([, v]) => v) as [string, string][])
     return request<Observation[]>(`/observations${query.size ? `?${query}` : ''}`)
   },
   observation: (id: string) => request<Observation>(`/observations/${id}`),
-  capture: (file: File, options: { language: string; sampleId: string; capturedBy: string }) => {
+  capture: (file: File, options: { language: string; sampleId: string; sampleSource: SampleEntry; capturedBy: string }) => {
     const form = new FormData()
     form.append('file', file, file.name)
     form.append('language', options.language)
-    if (options.sampleId) form.append('sample_id', options.sampleId)
+    if (options.sampleId) {
+      form.append('sample_id', options.sampleId)
+      form.append('sample_source', options.sampleSource)
+    }
     if (options.capturedBy) form.append('captured_by', options.capturedBy)
     return request<Observation>('/observations', { method: 'POST', body: form })
   },
-  edit: (id: string, body: { reviewer: string; text?: string; tags?: Record<string, string>; sample_id?: string }) =>
-    request<Observation>(`/observations/${id}`, json('PATCH', body)),
+  edit: (
+    id: string,
+    body: { reviewer: string; text?: string; tags?: Record<string, string>; sample_id?: string; sample_source?: SampleEntry },
+  ) => request<Observation>(`/observations/${id}`, json('PATCH', body)),
   suggestTags: (id: string, reviewer: string) => request<Observation>(`/observations/${id}/tags`, json('POST', { reviewer })),
   approve: (id: string, reviewer: string) => request<Observation>(`/observations/${id}/approve`, json('POST', { reviewer })),
   reject: (id: string, reviewer: string, reason: string) =>
@@ -177,6 +202,15 @@ export function formatTime(iso: string | null | undefined): string {
 
 export function formatSize(bytes: number): string {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** As the service compares sample IDs: S-12, s12 and "S 12" are the same. */
+export const sampleKey = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+
+export const SAMPLE_SOURCE_LABEL: Record<NonNullable<Observation['sample_source']>, string> = {
+  scanned: 'Scanned from the tube label',
+  typed: 'Typed by hand',
+  note: 'Found in the note',
 }
 
 export type Tone = 'success' | 'warning' | 'info' | 'danger' | 'muted'

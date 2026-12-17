@@ -63,12 +63,110 @@ flowchart TB
    to the vocabulary by structured output, with "not stated" as a choice for every category so it
    never has to invent a value; whatever it replies, only vocabulary values are kept.
 7. **Sample ID.** The note's words are matched against the sample registry (`S-12`, `s12` and
-   `S 12` are the same ID). In order: the sample picked at capture; the first registry ID in the
+   `S 12` are the same ID). In order: the ID scanned from the tube label or typed at capture; the
+   first registry ID in the
    note; a word that looks like a misread ID (`S-1Z`), kept as written and marked invalid, with the
    nearest valid IDs as suggestions.
+
+   **Scan label** (at capture and at review) takes a photo of the tube label and reads a barcode
+   (1D, QR or DataMatrix) with zxing-cpp, else the printed text with OCR. Only an ID that is in the
+   registry fills the field; otherwise the dialog shows what the label reads. The photo of the
+   label is not stored. Each observation records how its sample ID was entered (`sample_source`:
+   `scanned`, `typed` or `note`), in the review history and in the signed record.
 8. **Review.** Every correction is written to the review history with who made it, when, and the old
    and new value.
 9. **Approve and sign.** See below.
+
+## The components
+
+Six containers and the TPM. Only the gateway is reachable from outside; the rest talk on the
+internal `data-digitization` network.
+
+![Data Digitization high-level architecture](_assets/architecture.png)
+
+### gateway
+
+nginx, the single entry point, published on `127.0.0.1:8090`.
+
+- Sends `/api/` to digitization-service and everything else to the ui.
+- Limits an upload to 100 MB and sets the security headers.
+- Allows the page to use the microphone and camera (`Permissions-Policy`), and nothing else.
+
+### ui
+
+A Next.js app that only presents: it holds no data and calls nothing but `/api`.
+
+| Page | What it does |
+|---|---|
+| Capture (`/`) | Upload a file, record a voice note or take a photo; scan or type the sample ID; lists what waits for review |
+| Review (`/observations/<id>`) | The original next to the readings; edit text, tags and sample; approve, reject; signature checks and review history |
+| Observations (`/history`) | Every observation with status, sample, reviewer and signature result; filters |
+| System (`/system`) | The AI services and models, hardware charts, time per AI step |
+
+- The camera and microphone are the browser's own (`getUserMedia`, `MediaRecorder`); the photo or
+  recording is then uploaded like a file.
+- While an observation is being read, the page asks for it again every 2 seconds.
+- The reviewer's name is kept in the browser's local storage, not on the server.
+
+### digitization-service
+
+A FastAPI service: the API, the pipeline and the evidence store. It is the only component written
+for this app that holds logic.
+
+| Module | What it does |
+|---|---|
+| [main.py](../../services/digitization-service/app/main.py) | The API endpoints and the rules of each status (what may be edited, approved, deleted) |
+| [documents.py](../../services/digitization-service/app/documents.py) | Accepts an upload by its content; turns a photo or PDF into upright page images |
+| [ocr.py](../../services/digitization-service/app/ocr.py) | Text reading: PP-OCRv6 detection and recognition on OpenVINO (CPU), inside this service |
+| [clients.py](../../services/digitization-service/app/clients.py) | Calls audio-analyzer (speech to text) and ovms (page reading, lab tags) |
+| [compare.py](../../services/digitization-service/app/compare.py) | Compares the OCR and vision-language readings word by word |
+| [tags.py](../../services/digitization-service/app/tags.py) | The lab tag vocabulary; keeps only vocabulary values from the model's answer |
+| [samples.py](../../services/digitization-service/app/samples.py) | The sample registry; finds the sample ID in a note; nearest valid IDs for a misread one |
+| [labels.py](../../services/digitization-service/app/labels.py) | Reads the sample ID from a tube label: barcode, else printed text |
+| [pipeline.py](../../services/digitization-service/app/pipeline.py) | Runs the steps for one observation as a background task and writes the draft |
+| [records.py](../../services/digitization-service/app/records.py) | Builds the record that is signed; verifies a stored observation against it |
+| [signing.py](../../services/digitization-service/app/signing.py) | Signs with the TPM (or the software key) |
+| [store.py](../../services/digitization-service/app/store.py) | SQLite and the evidence files |
+
+- An upload returns at once with status `processing`; the pipeline runs on the server, so it
+  finishes even if the browser is closed.
+- OCR and the vision-language call for a page run at the same time.
+- After a restart, an observation that was still `processing` is marked `error` and can be
+  processed again from its stored original.
+
+### audio-analyzer
+
+The OEP `intel/audio-analyzer` image, unchanged. It turns a voice note into text.
+
+- [services/audio-analyzer/entrypoint.sh](../../services/audio-analyzer/entrypoint.sh) reads
+  `speech-to-text` from the model config and starts it with Whisper on OpenVINO.
+- digitization-service posts the audio to `/v1/audio/transcriptions` and gets the text, the
+  language and the duration back.
+- Speaker diarization is off: a bench note has one speaker.
+
+### ovms
+
+The official OpenVINO Model Server image, unchanged, serving the Qwen3-VL vision-language model.
+
+- [services/ovms/entrypoint.sh](../../services/ovms/entrypoint.sh) reads `vision-language` from the
+  model config, pulls the model if it is not on disk, and serves it as a vision-language pipeline.
+- It is called through its OpenAI-compatible endpoint `/v3/chat/completions` for two jobs:
+  - **Read a page:** the page image and the `read-page` prompt go in; the transcribed text comes out.
+  - **Suggest lab tags:** the draft text and the `lab-tags` prompt go in, with a JSON schema of the
+    vocabulary, so the answer can only be vocabulary values or "not stated".
+- It starts after audio-analyzer is healthy, so the two do not initialise the GPU together.
+
+### metrics-collector
+
+The performance-tools image used by the other suite apps. It reads CPU, GPU, NPU, memory and power
+from the host and serves them on port 9000. digitization-service passes them on at `/api/metrics`,
+and the UI's performance panel polls that every 3 seconds. It runs privileged on the host network
+because the hardware counters are only readable there.
+
+### TPM
+
+Not a container: the machine's TPM 2.0 (Intel® PTT on Core™ Ultra), given to digitization-service
+as `/dev/tpmrm0`. It holds the signing key and makes the signatures. See [Signing](#signing).
 
 ## The signed record
 
@@ -80,6 +178,7 @@ builds the record, signs it, and stores the exact signed bytes with the signatur
   "schema": "hl-ai-data-digitization/confirmed-observation/v1",
   "observation_id": "82204150ca864445a718af0383e2fbbe",
   "sample_id": "S-12",
+  "sample_source": "scanned",
   "batch_id": "B-7",
   "text": "S-12 looks cloudy, slight yellow tint after dextrose feed. Some foam on top.",
   "tags": { "appearance": "turbid", "colour": "yellow", "foam": "slight" },
@@ -104,6 +203,29 @@ covers all of them.
 
 ### Signing
 
+What happens on **Approve and sign**:
+
+1. **Build the record.** The service assembles the record shown above from the reviewed
+   observation, the stored original and the review history.
+2. **Make it canonical.** The record is written as JSON with sorted keys and no spaces, so the same
+   record always gives the same bytes.
+3. **Sign in the TPM.** The bytes are hashed with SHA-256 and the TPM signs the hash with ECDSA
+   P-256. The private key does the signing inside the TPM.
+4. **Store.** The exact signed bytes, the signature and the public key are saved with the
+   observation, which then becomes read-only.
+
+Where the TPM key lives:
+
+- **Created inside the TPM** on first use, with the attributes `fixedtpm` and
+  `sensitivedataorigin`: the TPM generated it, and it cannot be exported or moved to another TPM.
+- **Stored as a wrapped blob** in `data/evidence-store/keys/tpm/`. The blob is encrypted by the TPM
+  and is useless without this machine's TPM. Nothing is stored permanently in the TPM itself.
+- **Loaded for each signature** with `tpm2-tools`, under the owner hierarchy's primary key, which
+  the TPM re-derives identically each time.
+
+On Intel® Core™ Ultra the TPM is usually Intel® Platform Trust Technology (PTT): a firmware TPM
+2.0 that runs isolated from the operating system, not a separate chip.
+
 | Provider | Key | What the signature shows |
 |---|---|---|
 | `tpm` | ECDSA P-256, created inside the TPM with `tpm2-tools`. The private key never leaves the chip. Its TPM-wrapped blob is kept in `data/evidence-store/keys/tpm/` and loaded under the owner hierarchy's primary key for each signature; nothing is persisted in the TPM | The record was approved on this machine and is unchanged |
@@ -123,6 +245,23 @@ EOF
 openssl dgst -sha256 -verify public.pem -signature signature.der record.bin   # Verified OK
 ```
 
+#### What the signature does and does not prove
+
+| Claim | Holds? |
+|---|---|
+| The record has not changed since approval | Yes. Any change to the text, tags, sample, original file, readings or history fails verification |
+| It was signed on this machine | Yes, as checked on this machine: verification compares the signing key with this TPM's key |
+| Which person approved it | No. The key has no password and the app has no login, so the reviewer name is whatever was typed |
+| An outsider can confirm the key is in a real TPM | No. The key is not certified against the TPM's endorsement key, so a third party has only the public key |
+| The approval time is trustworthy | No. It is the machine's clock, not a trusted timestamp |
+
+The software provider is used when `signing.provider` is `software`, or is `auto` and the service
+has no usable TPM (for example when started with `docker compose up` instead of `make up`). The
+record and the UI then say "software key".
+
+Proof of who approved, or proof to an outside auditor, would need user login with a per-user key and
+TPM key certification. Neither is built.
+
 ### Verification
 
 `GET /api/observations/<id>/verification` (and the Observations page) rebuilds the record from what
@@ -132,7 +271,7 @@ is stored now and compares it with what was signed:
 |---|---|
 | `signature` | The signed bytes, the signature or the stored public key were changed |
 | `key` | The record was signed with a key that is not this machine's (for example re-signed after a change) |
-| `record` | Text, tags, sample, batch, reviewer or approval time in the database differ from the signed record |
+| `record` | Text, tags, sample, how the sample ID was entered, batch, reviewer or approval time in the database differ from the signed record |
 | `original` | The original file was changed or removed |
 | `readings` | The stored machine readings were changed |
 | `history` | A review history entry was changed, added or removed |
@@ -157,10 +296,11 @@ Interactive docs: <http://127.0.0.1:8090/api/docs>.
 |---|---|
 | `GET /api/status`, `/api/config`, `/api/metrics` | Service readiness; models, devices, tag vocabulary, limits; hardware metrics |
 | `GET /api/samples` | The sample registry |
-| `POST /api/observations` | Capture: multipart `file`, optional `language`, `sample_id`, `captured_by`. Returns `202` |
+| `POST /api/samples/scan` | Read the sample ID from a photo of a tube label: multipart `file`. Returns `sample_id`, `valid`, `batch_id`, `method` (`barcode` or `text`), `read`, `suggestions` |
+| `POST /api/observations` | Capture: multipart `file`, optional `language`, `sample_id`, `sample_source` (`scanned` or `typed`), `captured_by`. Returns `202` |
 | `GET /api/observations` | List; filters `status`, `sample_id`. Confirmed ones carry `verified` |
 | `GET /api/observations/{id}` | One observation with its review history |
-| `PATCH /api/observations/{id}` | Corrections in review: `reviewer` and any of `text`, `tags`, `sample_id` |
+| `PATCH /api/observations/{id}` | Corrections in review: `reviewer` and any of `text`, `tags`, `sample_id` (with `sample_source`) |
 | `POST /api/observations/{id}/tags` | Suggest the tags again from the saved text |
 | `POST /api/observations/{id}/approve` | Sign: `reviewer` |
 | `POST /api/observations/{id}/reject` | `reviewer`, `reason` |
@@ -171,8 +311,28 @@ Interactive docs: <http://127.0.0.1:8090/api/docs>.
 
 ## What is reused
 
-| From | What |
-|---|---|
-| Open Edge Platform | `intel/audio-analyzer` (speech to text), OpenVINO Model Server (model serving and download), performance-tools (metrics) |
-| Education AI Suite Smart Classroom | The PP-OCR pre- and post-processing on OpenVINO (`components/ocr/openvino`), the choice of Whisper, PP-OCRv6 and Qwen3-VL, the model configuration file read by each service |
-| Medical Scribe (this suite) | The service layout: gateway, Next.js UI, FastAPI service, `configs/model-config.yaml`, Makefile targets, the performance panel |
+Nothing in digitization-service is imported from Smart Classroom or pulled from OEP at run time.
+The OCR code is adapted from Smart Classroom, the upload handling is new, and the other AI services
+are unchanged images.
+
+| Piece | Where it comes from | How |
+|---|---|---|
+| OCR logic | Smart Classroom | Copied and rewritten from its `components/ocr/openvino` into [app/ocr.py](../../services/digitization-service/app/ocr.py); it runs inside digitization-service |
+| OCR models | Same as Smart Classroom | PP-OCRv6 small detection and recognition, downloaded as ONNX from Hugging Face and read directly by OpenVINO |
+| Upload and file checks | New | [app/documents.py](../../services/digitization-service/app/documents.py) and the capture endpoint in [app/main.py](../../services/digitization-service/app/main.py), following the Medical Scribe upload pattern |
+| PDF to page images | New | Uses `pypdfium2`, not Smart Classroom's PyMuPDF, which is AGPL-licensed |
+| Speech to text | OEP | The `intel/audio-analyzer` image, unchanged |
+| Vision-language model | OpenVINO Model Server | The official image, unchanged, as Smart Classroom also uses it |
+| Metrics | performance-tools | The `intel/retail-benchmark` image, unchanged |
+| Service layout | Medical Scribe (this suite) | Gateway, Next.js UI, FastAPI service, `configs/model-config.yaml`, Makefile targets, the performance panel |
+
+Smart Classroom's OCR and upload code is not used directly because both are tied to its own session
+folders, config loader and model manager, so they cannot be imported on their own.
+
+### Gaps against "reuse from OEP"
+
+- **OCR:** whether `edge-ai-libraries` has an OCR microservice that could replace the in-service
+  OCR has not been checked.
+- **Model download:** the OEP model-download service is not used. OVMS and audio-analyzer each
+  download their own model, and digitization-service fetches the OCR models itself. Medical Scribe
+  shows how to route downloads through model-download.

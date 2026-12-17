@@ -11,4 +11,5 @@ pyclipper==1.4.0
 shapely==2.2.0
 pillow==13.0.0
 pypdfium2==5.15.2
+zxing-cpp==3.2.2
 cryptography==51.0.1
