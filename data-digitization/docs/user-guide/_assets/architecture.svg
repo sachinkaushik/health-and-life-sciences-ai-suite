@@ -62,9 +62,9 @@
   <rect x="30" y="300" width="230" height="130" class="box" fill="#ffffff" stroke="#334155"/>
   <text x="46" y="326" class="t">Scientist at the bench</text>
   <text x="46" y="348" class="s">Browser on localhost / https</text>
-  <text x="46" y="372" class="s">· upload photo, scan or audio</text>
-  <text x="46" y="390" class="s">· record a voice note · scan label</text>
-  <text x="46" y="408" class="s">· take a photo · review · sign</text>
+  <text x="46" y="372" class="s">· camera + microphone, or files</text>
+  <text x="46" y="390" class="s">· photos + voice: 1 observation</text>
+  <text x="46" y="408" class="s">· scan label · review · sign</text>
 
   <!-- Future client -->
   <rect x="30" y="470" width="230" height="110" class="box" fill="#ffffff" stroke="#94a3b8" stroke-dasharray="6 4"/>
@@ -95,14 +95,14 @@
   <rect x="843" y="186" width="38" height="18" rx="9" fill="#475569"/>
   <text x="862" y="199" class="pill" text-anchor="middle">CPU</text>
   <line x1="563" y1="234" x2="877" y2="234" stroke="#f1c27d" stroke-width="1"/>
-  <text x="563" y="256" class="s">1  Check upload by content · store original</text>
+  <text x="563" y="256" class="s">1  Check each file by content · store originals</text>
   <text x="563" y="280" class="s">2  Render pages (EXIF upright, PDF to images)</text>
   <text x="563" y="304" class="s">3  Text reading (OCR) · PP-OCRv6 on OpenVINO</text>
-  <text x="563" y="328" class="s">4  Compare OCR and vision-language readings</text>
+  <text x="563" y="328" class="s">4  Compare readings · join with voice transcript</text>
   <text x="563" y="352" class="s">5  Map text to lab tags (vocabulary only)</text>
   <text x="563" y="376" class="s">6  Sample ID: scan tube label, typed, or in note</text>
   <text x="563" y="400" class="s">7  Human review · edits go to review history</text>
-  <text x="563" y="424" class="s">8  Approve · sign the record (ECDSA P-256)</text>
+  <text x="563" y="424" class="s">8  Approve · one signature over all the files</text>
   <text x="563" y="448" class="s">9  Verify · signature, key, record, files</text>
   <text x="563" y="484" class="m">SQLite + evidence files · tpm2-tools</text>
 
@@ -152,7 +152,7 @@
   <rect x="595" y="704" width="280" height="132" class="box" fill="#ffffff" stroke="#94a3b8"/>
   <text x="611" y="730" class="t">data/evidence-store/</text>
   <text x="611" y="752" class="s">observations.db · records, review history</text>
-  <text x="611" y="770" class="s">evidence/&lt;id&gt;/original.* · as uploaded</text>
+  <text x="611" y="770" class="s">evidence/&lt;id&gt;/original-NN.* · as uploaded</text>
   <text x="611" y="788" class="s">evidence/&lt;id&gt;/pages/ · page images</text>
   <text x="611" y="806" class="s">keys/ · TPM-wrapped signing key</text>
   <text x="611" y="826" class="m">lab records: protect and back up</text>

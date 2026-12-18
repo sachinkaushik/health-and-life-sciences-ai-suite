@@ -3,19 +3,23 @@
 """The observation life cycle through the API, with the model services replaced by fixed readings:
 capture -> review -> approve (signed) -> verification, and what must be refused on the way."""
 
+import hashlib
 import io
+import json
 import sqlite3
 import time
+from pathlib import Path
 from typing import Any, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import clients, labels, ocr, pipeline, signing, store
+from app import clients, config, labels, ocr, pipeline, records, signing, store
 from app.main import app
 
 REVIEWER = {"reviewer": "Scientist A"}
+VOICE = b"\x1a\x45\xdf\xa3" + b"\0" * 64
 
 
 def _photo() -> bytes:
@@ -45,8 +49,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
         yield test_client
 
 
-def _capture(client: TestClient, name: str = "note.jpg", data: bytes | None = None, **form: str) -> dict[str, Any]:
-    response = client.post("/api/observations", files={"file": (name, data or _photo())}, data=form)
+def _wait(client: TestClient, response: Any) -> dict[str, Any]:
     assert response.status_code == 202, response.text
     observation_id = response.json()["id"]
     for _ in range(100):
@@ -55,6 +58,15 @@ def _capture(client: TestClient, name: str = "note.jpg", data: bytes | None = No
             return observation
         time.sleep(0.05)
     raise AssertionError("the observation is still processing")
+
+
+def _capture(client: TestClient, name: str = "note.jpg", data: bytes | None = None, **form: str) -> dict[str, Any]:
+    return _wait(client, client.post("/api/observations", files={"file": (name, data or _photo())}, data=form))
+
+
+def _capture_together(client: TestClient, *files: tuple[str, bytes], **form: str) -> dict[str, Any]:
+    """Several files sent as one observation, in this order."""
+    return _wait(client, client.post("/api/observations", files=[("file", f) for f in files], data=form))
 
 
 def _approved(client: TestClient) -> dict[str, Any]:
@@ -73,14 +85,92 @@ def test_a_photo_becomes_a_draft_with_both_readings_tags_and_its_sample(client: 
     assert observation["tags"] == {"appearance": "turbid", "colour": "yellow"}
     assert (observation["sample_id"], observation["batch_id"], observation["sample_valid"]) == ("S-12", "B-7", True)
     assert client.get(f"/api/observations/{observation['id']}/pages/1").headers["content-type"] == "image/jpeg"
-    assert client.get(f"/api/observations/{observation['id']}/original").content == _photo()
+    assert client.get(f"/api/observations/{observation['id']}/originals/1").content == _photo()
+    assert client.get(f"/api/observations/{observation['id']}/originals/2").status_code == 404
+    assert [(s["kind"], s["name"]) for s in observation["sources"]] == [("image", "note.jpg")]
+    assert "file" not in observation["sources"][0]
 
 
 def test_a_voice_note_becomes_a_draft(client: TestClient) -> None:
-    observation = _capture(client, "voice.webm", b"\x1a\x45\xdf\xa3" + b"\0" * 64)
+    observation = _capture(client, "voice.webm", VOICE)
     assert observation["status"] == "review"
     assert observation["text"] == "Sample S 13 looks clear."
     assert observation["sample_id"] == "S-13" and observation["comparison"] is None
+
+
+def test_a_photo_and_a_voice_note_captured_together_are_one_observation(client: TestClient) -> None:
+    before = len(client.get("/api/observations").json())
+    observation = _capture_together(client, ("note.jpg", _photo()), ("voice.webm", VOICE))
+    assert len(client.get("/api/observations").json()) == before + 1
+    assert observation["status"] == "review" and observation["warnings"] == []
+    assert [(s["kind"], s["pages"]) for s in observation["sources"]] == [("image", 1), ("audio", 0)]
+
+    # One text in the order captured; each reading is kept; only what was written is compared.
+    assert observation["text"] == "S-12 looks cloudy, slight yellow tint\n\nSample S 13 looks clear."
+    assert set(observation["readings"]) == {"ocr", "vision_language", "speech_to_text"}
+    assert observation["readings"]["speech_to_text"]["text"] == "Sample S 13 looks clear."
+    assert observation["comparison"]["segments"][0] == {"same": False, "ocr": "S-1Z", "vision": "S-12"}
+    assert {"ocr_seconds", "vision_seconds", "stt_seconds"} <= set(observation["timings"])
+    # Both name a sample: the first is proposed, the other offered.
+    assert (observation["sample_id"], observation["sample_suggestions"]) == ("S-12", ["S-13"])
+
+    url = f"/api/observations/{observation['id']}"
+    assert client.get(f"{url}/originals/1").content == _photo()
+    assert client.get(f"{url}/originals/2").content == VOICE
+    assert client.get(f"{url}/originals/2").headers["content-type"] == "audio/webm"
+    assert client.get(f"{url}/pages/1").status_code == 200 and client.get(f"{url}/pages/2").status_code == 404
+
+    # One approval signs one record that covers both files.
+    approved = client.post(f"{url}/approve", json=REVIEWER).json()
+    assert approved["status"] == "approved" and approved["verified"] is True
+    signed = json.loads(client.get(f"{url}/record").json()["signed_record"])
+    assert [s["sha256"] for s in signed["sources"]] == [hashlib.sha256(_photo()).hexdigest(), hashlib.sha256(VOICE).hexdigest()]
+    assert set(signed["extraction"]["models"]) == {"ocr", "vision_language", "speech_to_text", "tags"}
+
+    store.original_path(store.get(observation["id"]), 2).write_bytes(b"another recording")
+    failed = [c["name"] for c in client.get(f"{url}/verification").json()["checks"] if not c["ok"]]
+    assert failed == ["original"]
+
+
+def test_several_photos_are_read_as_the_pages_of_one_observation(client: TestClient) -> None:
+    observation = _capture_together(client, ("page-1.jpg", _photo()), ("page-2.jpg", _photo()))
+    assert observation["pages"] == 2
+    assert observation["text"] == "S-12 looks cloudy, slight yellow tint\n\nS-12 looks cloudy, slight yellow tint"
+    assert client.get(f"/api/observations/{observation['id']}/pages/2").status_code == 200
+
+
+def test_a_voice_note_that_cannot_be_transcribed_leaves_the_photo_in_the_draft(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def down(*_: Any) -> dict[str, Any]:
+        raise clients.ServiceError("Speech to text is not reachable")
+
+    monkeypatch.setattr(clients, "transcribe", down)
+    observation = _capture_together(client, ("note.jpg", _photo()), ("voice.webm", VOICE))
+    assert observation["status"] == "review"
+    assert observation["text"] == "S-12 looks cloudy, slight yellow tint"
+    assert "speech_to_text" not in observation["readings"]
+    assert any("voice note" in warning for warning in observation["warnings"])
+
+
+def test_one_bad_file_refuses_the_whole_capture(client: TestClient) -> None:
+    before = len(client.get("/api/observations").json())
+    files = [("file", ("note.jpg", _photo())), ("file", ("note.png", b"not an image"))]
+    assert client.post("/api/observations", files=files).status_code == 415
+    assert len(client.get("/api/observations").json()) == before
+
+
+def test_an_observation_is_limited_in_files_pages_and_size(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    two_photos = [("file", ("a.jpg", _photo())), ("file", ("b.jpg", _photo()))]
+    with monkeypatch.context() as limit:
+        limit.setattr(config, "MAX_FILES", 1)
+        assert client.post("/api/observations", files=two_photos).status_code == 413
+    with monkeypatch.context() as limit:
+        limit.setattr(config, "MAX_PAGES", 1)
+        assert client.post("/api/observations", files=two_photos).status_code == 413
+    with monkeypatch.context() as limit:
+        limit.setattr(config, "MAX_UPLOAD_BYTES", len(_photo()) + 10)
+        assert client.post("/api/observations", files=two_photos).status_code == 413
 
 
 def test_an_upload_that_is_not_a_photo_scan_or_voice_note_is_refused(client: TestClient) -> None:
@@ -148,9 +238,89 @@ def test_a_change_after_approval_is_detected(client: TestClient, tamper: str, fa
 
 def test_a_changed_original_file_is_detected(client: TestClient) -> None:
     approved = _approved(client)
-    store.original_path(store.get(approved["id"])).write_bytes(b"another file")
+    store.original_path(store.get(approved["id"]), 1).write_bytes(b"another file")
     verification = client.get(f"/api/observations/{approved['id']}/verification").json()
     assert [c["name"] for c in verification["checks"] if not c["ok"]] == ["original"]
+
+
+# The observations table of a store from when an observation held exactly one file.
+_SINGLE_FILE_SCHEMA = """
+CREATE TABLE observations (
+    id TEXT PRIMARY KEY, status TEXT NOT NULL, error TEXT, warnings TEXT NOT NULL DEFAULT '[]',
+    source_kind TEXT NOT NULL, source_name TEXT NOT NULL, source_file TEXT NOT NULL,
+    source_media_type TEXT NOT NULL, source_sha256 TEXT NOT NULL, source_size INTEGER NOT NULL,
+    language TEXT NOT NULL DEFAULT 'auto', pages INTEGER NOT NULL DEFAULT 0,
+    readings TEXT NOT NULL DEFAULT '{}', comparison TEXT, text TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '{}', sample_id TEXT, sample_hint TEXT, sample_source TEXT,
+    sample_suggestions TEXT NOT NULL DEFAULT '[]', batch_id TEXT, timings TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, reviewed_by TEXT, approved_at TEXT,
+    signed_payload TEXT, signature TEXT, signature_algorithm TEXT, signature_provider TEXT, public_key TEXT
+);
+"""
+
+
+def test_a_store_from_before_several_files_is_upgraded_and_its_signed_records_still_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "observations.db")
+    monkeypatch.setattr(store, "EVIDENCE_DIR", tmp_path / "evidence")
+    observation_id, photo = "0" * 32, _photo()
+    (tmp_path / "evidence" / observation_id).mkdir(parents=True)
+    (tmp_path / "evidence" / observation_id / "original.jpg").write_bytes(photo)
+
+    def digest(value: Any) -> str:
+        return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    # A record exactly as the single-file version signed it.
+    signed = {
+        "schema": "hl-ai-data-digitization/confirmed-observation/v1",
+        "observation_id": observation_id,
+        "sample_id": "S-12",
+        "sample_source": "note",
+        "batch_id": "B-7",
+        "text": "S-12 looks cloudy",
+        "tags": {"appearance": "turbid"},
+        "source": {
+            "kind": "image", "name": "note.jpg", "media_type": "image/jpeg",
+            "size_bytes": len(photo), "sha256": hashlib.sha256(photo).hexdigest(),
+        },  # fmt: skip
+        "extraction": {"models": {"ocr": "x"}, "readings_sha256": digest({"readings": {}, "comparison": None})},
+        "review_history_sha256": digest([]),
+        "captured_at": "2026-12-17T10:00:00+00:00",
+        "reviewed_by": "Scientist A",
+        "approved_at": "2026-12-17T10:05:00+00:00",
+    }
+    payload = json.dumps(signed, sort_keys=True, separators=(",", ":")).encode()
+    signature = signing.sign(payload)
+    with sqlite3.connect(store.DB_PATH) as conn:
+        conn.executescript(_SINGLE_FILE_SCHEMA)
+        conn.execute(
+            "INSERT INTO observations (id, status, source_kind, source_name, source_file, source_media_type, source_sha256, "
+            "source_size, pages, text, tags, sample_id, sample_source, batch_id, created_at, updated_at, reviewed_by, "
+            "approved_at, signed_payload, signature, signature_algorithm, signature_provider, public_key) "
+            "VALUES (?, 'approved', 'image', 'note.jpg', 'original.jpg', 'image/jpeg', ?, ?, 1, ?, ?, 'S-12', 'note', 'B-7', "
+            "?, ?, 'Scientist A', ?, ?, ?, ?, ?, ?)",
+            (
+                observation_id, signed["source"]["sha256"], len(photo), signed["text"], json.dumps(signed["tags"]),
+                signed["captured_at"], signed["approved_at"], signed["approved_at"], payload.decode(),
+                signature.signature, signature.algorithm, signature.provider, signature.public_key,
+            ),  # fmt: skip
+        )
+
+    store.init_db()
+    store.init_db()  # starting again changes nothing
+    upgraded = store.get(observation_id)
+    assert "source_file" not in upgraded
+    assert upgraded["sources"] == [
+        {"kind": "image", "name": "note.jpg", "file": "original.jpg", "media_type": "image/jpeg",
+         "sha256": signed["source"]["sha256"], "size": len(photo), "pages": 1}
+    ]  # fmt: skip
+    assert upgraded["signed_payload"] == payload.decode()
+    assert store.original_path(upgraded, 1).read_bytes() == photo
+    assert records.verify(upgraded)["ok"] is True
+
+    store.original_path(upgraded, 1).write_bytes(b"another file")
+    assert [c["name"] for c in records.verify(upgraded)["checks"] if not c["ok"]] == ["original"]
 
 
 def test_a_record_signed_with_a_foreign_key_is_detected(client: TestClient) -> None:
@@ -215,7 +385,7 @@ class TestLabelScan:
         assert (result["sample_id"], result["valid"], result["method"]) == (None, False, None)
 
     def test_only_a_photo_can_be_scanned(self, client: TestClient) -> None:
-        assert client.post("/api/samples/scan", files={"file": ("voice.webm", b"\x1a\x45\xdf\xa3" + b"\0" * 64)}).status_code == 415
+        assert client.post("/api/samples/scan", files={"file": ("voice.webm", VOICE)}).status_code == 415
         assert client.post("/api/samples/scan", files={"file": ("label.png", b"not an image")}).status_code == 415
 
 

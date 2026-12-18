@@ -2,18 +2,29 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client'
 
-import { ArrowRight, Camera, FileText, FlaskConical, Image as ImageIcon, LoaderCircle, Mic, ShieldCheck, Square, Upload } from 'lucide-react'
+import { ArrowRight, Camera, FileText, FlaskConical, LoaderCircle, Mic, ScanText, ShieldCheck, Square, Upload, X } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { CameraDialog } from '@/components/camera-dialog'
 import { ScanSampleButton } from '@/components/scan-sample'
-import { api, type AppConfig, formatTime, LANGUAGES, type Observation, type SampleEntry, sampleKey, SOURCE_LABEL, STATUS, TONE_PILL } from '@/lib/api'
-import { mediaAvailable, type Recording, recordVoice } from '@/lib/media'
+import { SourceIcon } from '@/components/source-icon'
+import { api, type AppConfig, formatSize, formatTime, LANGUAGES, type Observation, type SampleEntry, sampleKey, sourceSummary, STATUS, TONE_PILL } from '@/lib/api'
+import { type CaptureDevices, captureDevices, mediaAvailable, type Recording, recordVoice } from '@/lib/media'
 import { usePerson } from '@/lib/person'
 import { usePolling } from '@/lib/use-polling'
 
-const SOURCE_ICON = { image: ImageIcon, pdf: FileText, audio: Mic }
+/** How the person captures: with this computer's camera and microphone, or from files. */
+type Mode = 'device' | 'upload'
+
+/** A photo, scan or voice note waiting to be sent as part of the next observation. */
+interface Item {
+  id: number
+  file: File
+  url: string
+}
+
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 
 export default function CapturePage() {
   const router = useRouter()
@@ -34,24 +45,75 @@ export default function CapturePage() {
   const [recording, setRecording] = useState<Recording | null>(null)
   const activeRecording = useRef<Recording | null>(null)
   const [seconds, setSeconds] = useState(0)
-  const [devices, setDevices] = useState(false)
+  const [devices, setDevices] = useState<CaptureDevices | null>(null)
+  const [supported, setSupported] = useState(true)
+  const [mode, setMode] = useState<Mode | null>(null)
+  const [items, setItems] = useState<Item[]>([])
+  const itemsRef = useRef<Item[]>([])
+  itemsRef.current = items
+  const nextId = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
 
-  useEffect(() => setDevices(mediaAvailable()), [])
+  useEffect(() => {
+    let cancelled = false
+    setSupported(mediaAvailable())
+    const detect = () =>
+      captureDevices().then((found) => {
+        if (cancelled) return
+        setDevices(found)
+        // The first answer picks the way to capture; after that the choice is the person's.
+        setMode((current) => current ?? (found.camera || found.microphone ? 'device' : 'upload'))
+      })
+    detect()
+    const media = mediaAvailable() ? navigator.mediaDevices : null
+    media?.addEventListener('devicechange', detect)
+    return () => {
+      cancelled = true
+      media?.removeEventListener('devicechange', detect)
+    }
+  }, [])
   useEffect(() => {
     if (!recording) return
     setSeconds(0)
     const timer = setInterval(() => setSeconds((s) => s + 1), 1000)
     return () => clearInterval(timer)
   }, [recording])
-  // Leaving the page while recording releases the microphone.
-  useEffect(() => () => activeRecording.current?.cancel(), [])
+  // Leaving the page releases the microphone and the previews.
+  useEffect(
+    () => () => {
+      activeRecording.current?.cancel()
+      itemsRef.current.forEach((item) => URL.revokeObjectURL(item.url))
+    },
+    [],
+  )
 
-  const capture = async (file: File) => {
+  const maxFiles = config?.upload.max_files ?? 10
+  const hasDevices = !!devices && (devices.camera || devices.microphone)
+  // A camera or microphone that was unplugged leaves only the files.
+  const active: Mode | null = mode === 'device' && !hasDevices ? 'upload' : mode
+  const full = items.length >= maxFiles
+  const totalBytes = items.reduce((sum, item) => sum + item.file.size, 0)
+  const tooLarge = !!config && totalBytes > config.upload.max_mb * 1024 * 1024
+
+  const add = (files: File[]) => {
+    setError(files.length > maxFiles - items.length ? `One observation holds at most ${maxFiles} files; the rest were left out.` : null)
+    const added = files.map((file) => ({ id: nextId.current++, file, url: URL.createObjectURL(file) }))
+    setItems((current) => [...current, ...added].slice(0, maxFiles))
+  }
+
+  const remove = (item: Item) => {
+    URL.revokeObjectURL(item.url)
+    setItems((current) => current.filter((other) => other.id !== item.id))
+  }
+
+  const send = async () => {
     setBusy(true)
     setError(null)
     try {
-      const observation = await api.capture(file, { language, sampleId: sampleId.trim(), sampleSource, capturedBy: person })
+      const observation = await api.capture(
+        items.map((item) => item.file),
+        { language, sampleId: sampleId.trim(), sampleSource, capturedBy: person },
+      )
       router.push(`/observations/${observation.id}`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The upload failed')
@@ -64,16 +126,28 @@ export default function CapturePage() {
     if (recording) {
       activeRecording.current = null
       setRecording(null)
-      await capture(await recording.stop())
+      add([await recording.stop()])
       return
     }
     try {
       activeRecording.current = await recordVoice()
       setRecording(activeRecording.current)
     } catch {
-      setError('The microphone could not be opened. Allow microphone access for this page, or upload a recording instead.')
+      setError('The microphone could not be opened. Allow microphone access for this page, or choose File upload.')
     }
   }
+
+  const deviceHint = !devices
+    ? 'Checking this computer…'
+    : !supported
+      ? 'Not available: the browser allows the camera and microphone only on https or localhost.'
+      : devices.camera && devices.microphone
+        ? 'Take photos and record a voice note. Use both for one observation if you like.'
+        : devices.camera
+          ? 'A camera was found, but no microphone.'
+          : devices.microphone
+            ? 'A microphone was found, but no camera.'
+            : 'Not available: no camera or microphone was found on this computer.'
 
   const list = observations.data ?? []
   const open = list.filter((o) => o.status === 'review' || o.status === 'processing' || o.status === 'error')
@@ -155,38 +229,129 @@ export default function CapturePage() {
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <input
-            ref={fileInput}
-            type="file"
-            className="hidden"
-            accept={config?.upload.accept.join(',')}
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              e.target.value = ''
-              if (file) capture(file)
-            }}
-          />
-          <button className="btn btn-primary" disabled={busy || !!recording} onClick={() => fileInput.current?.click()}>
-            <Upload className="size-4" aria-hidden /> Upload file
-          </button>
-          <button className={`btn ${recording ? 'btn-danger' : 'btn-outline'}`} disabled={busy || !devices} onClick={toggleRecording}>
-            {recording ? <Square className="size-4" aria-hidden /> : <Mic className="size-4" aria-hidden />}
-            {recording ? `Stop and send · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : 'Record voice'}
-          </button>
-          <button className="btn btn-outline" disabled={busy || !!recording || !devices} onClick={() => setCamera(true)}>
-            <Camera className="size-4" aria-hidden /> Take photo
-          </button>
-          {busy && (
-            <span className="inline-flex items-center gap-2 text-sm text-slate-500">
-              <LoaderCircle className="size-4 animate-spin" aria-hidden /> Sending…
-            </span>
+        <fieldset className="mt-5">
+          <legend className="label">Capture with</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className={`rounded-xl border p-4 ${active === 'device' ? 'border-[#0068b5] bg-sky-50/60' : 'border-slate-200'}`}>
+              <label className={`flex items-start gap-2 ${hasDevices ? 'cursor-pointer' : 'cursor-not-allowed'}`}>
+                <input
+                  type="radio"
+                  name="capture-with"
+                  className="mt-1"
+                  checked={active === 'device'}
+                  disabled={!hasDevices || busy}
+                  onChange={() => setMode('device')}
+                />
+                <span>
+                  <span className={`block text-sm font-medium ${hasDevices ? '' : 'text-slate-400'}`}>Camera and microphone</span>
+                  <span className="block text-xs text-slate-500">{deviceHint}</span>
+                </span>
+              </label>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  className={`btn ${recording ? 'btn-danger' : 'btn-outline'}`}
+                  disabled={busy || (!recording && (active !== 'device' || !devices?.microphone || full))}
+                  onClick={toggleRecording}
+                >
+                  {recording ? <Square className="size-4" aria-hidden /> : <Mic className="size-4" aria-hidden />}
+                  {recording ? `Stop recording · ${clock(seconds)}` : 'Record voice'}
+                </button>
+                <button className="btn btn-outline" disabled={busy || active !== 'device' || !devices?.camera || full} onClick={() => setCamera(true)}>
+                  <Camera className="size-4" aria-hidden /> Take photo
+                </button>
+              </div>
+            </div>
+
+            <div className={`rounded-xl border p-4 ${active === 'upload' ? 'border-[#0068b5] bg-sky-50/60' : 'border-slate-200'}`}>
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="radio"
+                  name="capture-with"
+                  className="mt-1"
+                  checked={active === 'upload'}
+                  // A running recording is stopped from the other group first.
+                  disabled={busy || !!recording || !mode}
+                  onChange={() => setMode('upload')}
+                />
+                <span>
+                  <span className="block text-sm font-medium">File upload</span>
+                  <span className="block text-xs text-slate-500">Photos, scans or recordings that are already saved as files.</span>
+                </span>
+              </label>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  accept={config?.upload.accept.join(',')}
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? [])
+                    e.target.value = ''
+                    if (files.length) add(files)
+                  }}
+                />
+                <button className="btn btn-outline" disabled={busy || active !== 'upload' || full} onClick={() => fileInput.current?.click()}>
+                  <Upload className="size-4" aria-hidden /> Choose files
+                </button>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+
+        <div className="mt-5 rounded-xl border border-slate-200 p-4" aria-labelledby="pending-title">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 id="pending-title" className="text-sm font-semibold">
+              In this observation{items.length ? ` (${items.length})` : ''}
+            </h3>
+            <button className="btn btn-primary" disabled={busy || !!recording || items.length === 0 || tooLarge} onClick={send}>
+              {busy ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <ScanText className="size-4" aria-hidden />}
+              {busy ? 'Sending…' : items.length > 1 ? 'Read as one observation' : 'Read observation'}
+            </button>
+          </div>
+          {items.length === 0 ? (
+            <p className="mt-2 text-sm text-slate-500">
+              Nothing captured yet. Everything you add here, photos and a voice note together if you like, is read as one
+              observation, reviewed once and signed as one record.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-slate-100">
+              {items.map((item) => (
+                <li key={item.id} className="flex items-center gap-3 py-2">
+                  {item.file.type.startsWith('image/') ? (
+                    <img src={item.url} alt="" className="size-14 shrink-0 rounded-lg border border-slate-200 object-cover" />
+                  ) : item.file.type.startsWith('audio/') ? (
+                    <span className="flex size-14 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#0068b5]">
+                      <Mic className="size-5" aria-hidden />
+                    </span>
+                  ) : (
+                    <span className="flex size-14 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#0068b5]">
+                      <FileText className="size-5" aria-hidden />
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{item.file.name}</span>
+                    <span className="block text-xs text-slate-500">{formatSize(item.file.size)}</span>
+                    {item.file.type.startsWith('audio/') && <audio controls src={item.url} className="mt-1 h-8 w-full max-w-xs" />}
+                  </span>
+                  <button className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-50" disabled={busy} onClick={() => remove(item)} aria-label={`Remove ${item.file.name}`}>
+                    <X className="size-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {recording && <p className="mt-2 text-xs text-slate-500">Recording… Stop it to add the voice note. You can take photos meanwhile.</p>}
+          {tooLarge && config && (
+            <p className="mt-2 text-xs text-red-700">
+              These files are {formatSize(totalBytes)} together; one observation holds up to {config.upload.max_mb} MB. Remove some.
+            </p>
           )}
         </div>
+
         <p className="mt-3 text-xs text-slate-500">
-          Photos and scans: JPEG, PNG, WebP, BMP, TIFF or PDF{config ? ` (up to ${config.upload.max_pages} pages)` : ''}. Voice notes: WAV, MP3,
-          M4A, WebM, Ogg or FLAC.{config ? ` Up to ${config.upload.max_mb} MB.` : ''}
-          {!devices && ' The camera and microphone need https or localhost; uploading works everywhere.'}
+          Photos and scans: JPEG, PNG, WebP, BMP, TIFF or PDF. Voice notes: WAV, MP3, M4A, WebM, Ogg or FLAC.
+          {config ? ` One observation holds up to ${config.upload.max_files} files, ${config.upload.max_pages} pages and ${config.upload.max_mb} MB.` : ''}
         </p>
         {error && (
           <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -207,26 +372,23 @@ export default function CapturePage() {
         {observations.error && <p className="mt-3 text-sm text-red-600">{observations.error}</p>}
         {observations.data && open.length === 0 && <p className="mt-4 text-sm text-slate-500">Nothing to review. Capture an observation above.</p>}
         <ul className="-mx-2 mt-2">
-          {open.map((o: Observation) => {
-            const Icon = SOURCE_ICON[o.source_kind]
-            return (
-              <li key={o.id}>
-                <Link href={`/observations/${o.id}`} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-slate-50">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#0068b5]">
-                    <Icon className="size-4" aria-hidden />
+          {open.map((o: Observation) => (
+            <li key={o.id}>
+              <Link href={`/observations/${o.id}`} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-slate-50">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#0068b5]">
+                  <SourceIcon sources={o.sources} className="size-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{o.text.split('\n')[0] || o.sources[0]?.name}</span>
+                  <span className="block truncate text-xs text-slate-500">
+                    {[sourceSummary(o.sources), formatTime(o.created_at), o.sample_id ? `Sample ${o.sample_id}` : 'No sample yet'].join(' · ')}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{o.text.split('\n')[0] || o.source_name}</span>
-                    <span className="block truncate text-xs text-slate-500">
-                      {[SOURCE_LABEL[o.source_kind], formatTime(o.created_at), o.sample_id ? `Sample ${o.sample_id}` : 'No sample yet'].join(' · ')}
-                    </span>
-                  </span>
-                  <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_PILL[STATUS[o.status].tone]}`}>{STATUS[o.status].label}</span>
-                  <ArrowRight className="size-4 text-slate-400" aria-hidden />
-                </Link>
-              </li>
-            )
-          })}
+                </span>
+                <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_PILL[STATUS[o.status].tone]}`}>{STATUS[o.status].label}</span>
+                <ArrowRight className="size-4 text-slate-400" aria-hidden />
+              </Link>
+            </li>
+          ))}
         </ul>
       </section>
 
@@ -237,7 +399,7 @@ export default function CapturePage() {
           onClose={() => setCamera(false)}
           onPhoto={(file) => {
             setCamera(false)
-            capture(file)
+            add([file])
           }}
         />
       )}

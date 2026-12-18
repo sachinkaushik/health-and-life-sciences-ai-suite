@@ -41,29 +41,44 @@ import { usePerson } from '@/lib/person'
 
 function Original({ observation }: { observation: Observation }) {
   const base = `/api/observations/${observation.id}`
+  const { sources } = observation
+  // Pages are numbered through all photos and scans, in the order captured.
+  const firstPage = sources.map((_, index) => 1 + sources.slice(0, index).reduce((pages, source) => pages + source.pages, 0))
   return (
     <section className="card p-4" aria-labelledby="original-title">
-      <div className="flex items-center justify-between gap-3">
-        <h2 id="original-title" className="font-semibold">
-          Original
-        </h2>
-        <a href={`${base}/original`} className="inline-flex items-center gap-1 text-xs font-medium text-[#0068b5] hover:underline">
-          <Download className="size-3.5" aria-hidden /> Download
-        </a>
+      <h2 id="original-title" className="font-semibold">
+        {sources.length > 1 ? `Originals (${sources.length})` : 'Original'}
+      </h2>
+      <div className="mt-2 max-h-[75vh] space-y-5 overflow-y-auto">
+        {sources.map((source, index) => (
+          <div key={index}>
+            <div className="flex items-center justify-between gap-3">
+              <p className="min-w-0 truncate text-xs text-slate-500">
+                {SOURCE_LABEL[source.kind]} · {source.name} · {formatSize(source.size)}
+              </p>
+              <a href={`${base}/originals/${index + 1}`} className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#0068b5] hover:underline">
+                <Download className="size-3.5" aria-hidden /> Download
+              </a>
+            </div>
+            {source.kind === 'audio' ? (
+              <audio controls src={`${base}/originals/${index + 1}`} className="mt-2 w-full" />
+            ) : (
+              <div className="mt-2 space-y-3 rounded-lg bg-slate-100 p-2">
+                {Array.from({ length: Math.max(source.pages, 1) }, (_, page) => (
+                  <img
+                    key={page}
+                    // A page asked for before it was rendered is asked for again when reading ends.
+                    src={`${base}/pages/${firstPage[index] + page}?s=${observation.status}`}
+                    alt={`Page ${firstPage[index] + page} of the originals`}
+                    className="w-full rounded bg-white"
+                  />
+                ))}
+              </div>
+            )}
+            <p className="mt-1 text-[11px] break-all text-slate-500">SHA-256 {source.sha256}</p>
+          </div>
+        ))}
       </div>
-      <p className="mt-1 truncate text-xs text-slate-500">
-        {SOURCE_LABEL[observation.source_kind]} · {observation.source_name} · {formatSize(observation.source_size)}
-      </p>
-      {observation.source_kind === 'audio' ? (
-        <audio controls src={`${base}/original`} className="mt-3 w-full" />
-      ) : observation.status === 'processing' && observation.pages === 0 ? null : (
-        <div className="mt-3 max-h-[70vh] space-y-3 overflow-y-auto rounded-lg bg-slate-100 p-2">
-          {Array.from({ length: Math.max(observation.pages, 1) }, (_, i) => (
-            <img key={i} src={`${base}/pages/${i + 1}`} alt={`Page ${i + 1} of the original`} className="w-full rounded bg-white" />
-          ))}
-        </div>
-      )}
-      <p className="mt-3 text-[11px] break-all text-slate-500">SHA-256 {observation.source_sha256}</p>
     </section>
   )
 }
@@ -78,7 +93,7 @@ function Comparison({ observation }: { observation: Observation }) {
         Two readings compared
       </h2>
       <p className="mt-1 text-xs text-slate-500">
-        Text reading (OCR) and the vision-language model read the page separately. They agree on{' '}
+        Text reading (OCR) and the vision-language model read the {observation.pages > 1 ? 'pages' : 'page'} separately. They agree on{' '}
         {Math.round(comparison.agreement * 100)}% of the words
         {differences ? `; check the ${differences} highlighted place${differences > 1 ? 's' : ''} against the original.` : '.'}
       </p>
@@ -101,11 +116,31 @@ function Comparison({ observation }: { observation: Observation }) {
   )
 }
 
+/** What speech to text heard, shown when the observation also has photos or scans. */
+function VoiceTranscript({ observation }: { observation: Observation }) {
+  const spoken = observation.readings.speech_to_text
+  if (!spoken || observation.sources.every((source) => source.kind === 'audio')) return null
+  return (
+    <section className="card p-4" aria-labelledby="spoken-title">
+      <h2 id="spoken-title" className="font-semibold">
+        Voice note transcript
+      </h2>
+      <p className="mt-1 text-xs text-slate-500">
+        What speech to text heard. It is part of the observation text below, with what was written, in the order captured.
+      </p>
+      <p className="mt-3 text-sm leading-7 whitespace-pre-wrap">{spoken.text || 'Nothing was heard.'}</p>
+    </section>
+  )
+}
+
 function describe(event: HistoryEvent): string {
   const d = event.details
   switch (event.action) {
-    case 'captured':
-      return `Captured ${String(d.file ?? '')}`
+    case 'captured': {
+      // Before an observation could hold several files, the event named one `file`.
+      const names = Array.isArray(d.files) ? d.files.map((file) => String((file as { name?: unknown }).name ?? '')) : [String(d.file ?? '')]
+      return `Captured ${names.join(', ')}`
+    }
     case 'extracted':
       return `Read by the AI models${d.sample_id ? `; proposed sample ${String(d.sample_id)}` : ''}`
     case 'edited':
@@ -279,6 +314,8 @@ export default function ObservationPage() {
   if (!observation) return <p className="text-sm text-slate-500">Loading…</p>
 
   const inReview = observation.status === 'review'
+  const hasPages = observation.sources.some((source) => source.kind !== 'audio')
+  const hasVoice = observation.sources.some((source) => source.kind === 'audio')
   const sample = samples.find((s) => sampleKey(s.sample_id) === sampleKey(sampleId))
   const sampleChanged = sampleId !== (observation.sample_id ?? '')
   // A scan of the ID already there confirms it, which is saved too.
@@ -330,7 +367,11 @@ export default function ObservationPage() {
       {observation.status === 'processing' && (
         <p role="status" className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800">
           <LoaderCircle className="size-4 animate-spin" aria-hidden />
-          {observation.source_kind === 'audio' ? 'Transcribing the voice note…' : 'Reading the page with OCR and the vision-language model…'}
+          {hasPages && hasVoice
+            ? 'Reading the pages and transcribing the voice note…'
+            : hasVoice
+              ? 'Transcribing the voice note…'
+              : 'Reading the page with OCR and the vision-language model…'}
         </p>
       )}
       {observation.status === 'error' && (
@@ -338,7 +379,7 @@ export default function ObservationPage() {
           <p className="flex items-center gap-2 font-medium">
             <TriangleAlert className="size-4" aria-hidden /> {observation.error}
           </p>
-          <p className="mt-1 text-red-700">The original file is stored. Check the AI services on the System page, then process it again.</p>
+          <p className="mt-1 text-red-700">The originals are stored. Check the AI services on the System page, then process it again.</p>
         </div>
       )}
       {observation.warnings.map((warning) => (
@@ -360,6 +401,7 @@ export default function ObservationPage() {
 
         <div className="space-y-4">
           <Comparison observation={observation} />
+          <VoiceTranscript observation={observation} />
 
           {observation.status !== 'processing' && observation.status !== 'error' && (
             <section className="card space-y-4 p-4" aria-labelledby="record-title">
@@ -534,7 +576,7 @@ export default function ObservationPage() {
                 className="btn btn-outline"
                 disabled={!!busy}
                 onClick={() => {
-                  if (window.confirm('Delete this observation and its original file?')) {
+                  if (window.confirm('Delete this observation and its original files?')) {
                     run('delete', async () => {
                       await api.remove(observation.id)
                       router.push('/')

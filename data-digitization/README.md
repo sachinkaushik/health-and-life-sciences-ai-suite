@@ -78,12 +78,21 @@ software key.
 
 ## Using it
 
-1. **Capture**: upload a photo, a scan (image or PDF) or a recording, record a voice note, or take a
-   photo with the camera. Optionally give the sample first: **Scan label** reads the barcode or
-   printed ID on the tube, or type the ID. Left empty, the sample ID is looked for in the note.
-2. **Review**: the original is shown next to what was read from it.
-   - For a photo or scan, text reading (OCR) and the vision-language model each read the page; the
-     words where they differ are highlighted, with both readings.
+1. **Capture**: choose how under **Capture with**. Only the chosen group's buttons are enabled.
+   - **Camera and microphone**: take photos and record a voice note. It is chosen by default when
+     this computer has a camera or a microphone, and cannot be chosen when it has neither.
+   - **File upload**: pick photos, scans (image or PDF) or recordings that are already files.
+
+   What you capture is listed under **In this observation**. Add several photos, or photos and a
+   voice note together, then choose **Read as one observation**: they are read together, reviewed
+   once and signed as one record. Optionally give the sample first: **Scan label** reads the
+   barcode or printed ID on the tube, or type the ID. Left empty, the sample ID is looked for in
+   the note.
+2. **Review**: the originals are shown next to what was read from them.
+   - For photos and scans, text reading (OCR) and the vision-language model each read the pages;
+     the words where they differ are highlighted, with both readings.
+   - A voice note's transcript is shown on its own and added to the observation text after what
+     was written, in the order captured.
    - Correct the text, the lab tags and the sample ID (scan the tube label, or type it). A sample
      ID that is not in the registry is marked, with the nearest valid IDs offered. How the ID was
      entered (scanned, typed, or found in the note) is kept with the record.
@@ -117,8 +126,9 @@ read for every observation, so prompt edits apply without a restart.
 
 ### Behaviour (`configs/app-config.yaml`)
 
-Upload size (`upload.max_mb`, also `client_max_body_size` in
-[services/gateway/default.conf](services/gateway/default.conf)), PDF page limit and render
+The limits of one observation (`upload.max_mb` for all its files together, also
+`client_max_body_size` in [services/gateway/default.conf](services/gateway/default.conf);
+`upload.max_files`; `documents.max_pages`), the PDF render
 resolution, which reading becomes the draft text (`review.primary_reading`), and the signing provider
 (`signing.provider`: `auto`, `tpm` or `software`). Applies after `make restart`.
 
@@ -149,6 +159,7 @@ The UI is a client of the same API that other systems can use. Interactive docs:
 
 ```bash
 curl -F file=@note.jpg -F captured_by='Scientist A' localhost:8090/api/observations   # starts reading; returns the id
+curl -F file=@note.jpg -F file=@voice.wav localhost:8090/api/observations             # several files, one observation
 curl localhost:8090/api/observations/<id>                                              # poll: status, readings, draft
 curl -X PATCH localhost:8090/api/observations/<id> -H 'Content-Type: application/json' \
      -d '{"reviewer":"Scientist A","text":"S-12 looks cloudy","sample_id":"S-12"}'     # corrections
@@ -195,4 +206,12 @@ curl localhost:8090/api/observations/<id>/verification                          
   with a key file. Records say which provider signed them; set `tpm` to refuse instead.
 - A signature can be verified on the machine that made it. Moving the data folder to another machine
   leaves TPM-signed records unverifiable there ("signed with this machine's signing key" fails).
-- OCR runs on the CPU only. HEIC photos are not accepted. A PDF is limited to 10 pages.
+- **The camera and microphone path is tested with stand-ins.** Taking a photo and recording a voice
+  note into one observation was run in a browser with a generated video and audio stream, not a
+  real camera and microphone. The same two files sent through the API were read, signed with the
+  TPM and verified.
+- **Whether a device is present is the browser's answer.** "Camera and microphone" is offered when
+  the browser lists a camera or microphone. A device the browser may not use (permission refused,
+  page not on `localhost` or `https`) shows as an error when used, or as not available.
+- OCR runs on the CPU only. HEIC photos are not accepted. One observation holds up to 10 files,
+  10 pages and 100 MB.

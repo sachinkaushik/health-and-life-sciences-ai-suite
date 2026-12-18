@@ -1,9 +1,29 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-/** Voice notes from the microphone. Browsers allow it only on https or localhost. */
+/** Voice notes from the microphone and photos from the camera. Browsers allow them only on https
+ * or localhost. */
 
 export const mediaAvailable = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+
+export interface CaptureDevices {
+  camera: boolean
+  microphone: boolean
+}
+
+/** Whether this computer has a camera and a microphone the page could use. Asks for no permission. */
+export async function captureDevices(): Promise<CaptureDevices> {
+  if (!mediaAvailable()) return { camera: false, microphone: false }
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices()
+    return {
+      camera: devices.some((d) => d.kind === 'videoinput'),
+      microphone: devices.some((d) => d.kind === 'audioinput'),
+    }
+  } catch {
+    return { camera: false, microphone: false }
+  }
+}
 
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
 

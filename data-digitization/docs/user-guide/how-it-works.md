@@ -3,11 +3,14 @@
 Data Digitization turns what a scientist sees, says or writes at the bench into a **confirmed
 observation**: reviewed text and lab tags, signed, and linked to a sample ID.
 
+An observation holds one or more files captured together: photos, scans and voice notes, in any
+mix. They are read into one draft, reviewed once and signed as one record.
+
 ## The life of an observation
 
 ```mermaid
 stateDiagram-v2
-    [*] --> processing: photo, scan or voice note captured
+    [*] --> processing: photos, scans, voice notes captured
     processing --> review: readings ready
     processing --> error: nothing could be read
     error --> processing: process again
@@ -19,24 +22,24 @@ stateDiagram-v2
 
 | Status | Meaning | What can be done |
 |---|---|---|
-| `processing` | The AI models are reading the file | Wait, or delete |
+| `processing` | The AI models are reading the files | Wait, or delete |
 | `review` | A draft waits for a person | Edit, suggest tags again, approve, reject, delete |
 | `approved` | A confirmed observation: signed | Read, verify, download the signed record. Nothing else |
 | `rejected` | Set aside by a reviewer, unsigned | Read, delete |
-| `error` | Reading failed; the original is stored | Process again, delete |
+| `error` | Reading failed; the originals are stored | Process again, delete |
 
 ## The pipeline
 
 ```mermaid
 flowchart TB
-    U["Upload, recording or camera photo"] --> C["Check the file by its content<br/>store the original, SHA-256"]
-    C -->|photo or scan| P["Render pages<br/>(upright, PDF pages to images)"]
-    C -->|voice note| S["Speech to text<br/>Whisper · audio-analyzer"]
+    U["Camera photos, voice recording or uploaded files<br/>one or several, sent together"] --> C["Check each file by its content<br/>store the originals, SHA-256"]
+    C -->|photos and scans| P["Render pages<br/>(upright, PDF pages to images)"]
+    C -->|voice notes| S["Speech to text<br/>Whisper · audio-analyzer"]
     P --> O["Text reading (OCR)<br/>PP-OCR on OpenVINO · in the service"]
     P --> V["Vision-language reading<br/>Qwen3-VL · OVMS"]
     O --> D["Compare the two readings<br/>word by word"]
     V --> D
-    D --> T["Draft text"]
+    D --> T["One draft text<br/>in the order captured"]
     S --> T
     T --> G["Suggest lab tags<br/>Qwen3-VL, held to the vocabulary"]
     T --> I["Find the sample ID<br/>against the sample registry"]
@@ -46,19 +49,23 @@ flowchart TB
     A --> E["Evidence store"]
 ```
 
-1. **Check and store.** An upload is classified by its extension and confirmed by its content
-   (an image must decode, a PDF must open, audio must start with a known container). The original is
-   stored unchanged under a name the service chooses, with its SHA-256.
-2. **Pages.** A photo is turned upright from its EXIF data; a PDF is rendered page by page. The page
+1. **Check and store.** Each file is classified by its extension and confirmed by its content
+   (an image must decode, a PDF must open, audio must start with a known container). The originals
+   are stored unchanged under names the service chooses, each with its SHA-256. One file that is
+   refused refuses the whole capture, so an observation is never stored with a part missing.
+2. **Pages.** A photo is turned upright from its EXIF data; a PDF is rendered page by page. Pages
+   are numbered through all the photos and scans of the observation, in the order captured. The page
    images are what OCR and the vision-language model read and what the reviewer sees.
 3. **Two readings.** OCR and the vision-language model read each page at the same time and
    independently. OCR runs inside digitization-service; the vision-language model is called on OVMS
-   with the page image. If one fails, the draft is made from the other with a warning; if both fail,
-   the observation goes to `error`.
-4. **Comparison.** The readings are compared word by word, ignoring case and punctuation. Where they
-   agree the reading is likely right; where they differ the reviewer is shown both.
-5. **Draft text.** The vision-language reading (`review.primary_reading`), or the speech-to-text
-   transcript for a voice note.
+   with the page image. If one fails, the draft is made from the other with a warning.
+4. **Comparison.** The two readings of what was written are compared word by word, ignoring case
+   and punctuation. Where they agree the reading is likely right; where they differ the reviewer is
+   shown both. A voice note has one reading, so it is not compared.
+5. **Draft text.** One text for the observation, file by file in the order captured: for a photo
+   or scan the vision-language reading (`review.primary_reading`), for a voice note its
+   transcript. A file that could not be read is left out with a warning; the observation goes to
+   `error` only when nothing at all could be read.
 6. **Lab tags.** The same model maps the draft text to `configs/lab-tags.yaml`. Its answer is held
    to the vocabulary by structured output, with "not stated" as a choice for every category so it
    never has to invent a value; whatever it replies, only vocabulary values are kept.
@@ -98,13 +105,19 @@ A Next.js app that only presents: it holds no data and calls nothing but `/api`.
 
 | Page | What it does |
 |---|---|
-| Capture (`/`) | Upload a file, record a voice note or take a photo; scan or type the sample ID; lists what waits for review |
+| Capture (`/`) | Choose **Camera and microphone** or **File upload**; collect photos and a voice note into one observation; scan or type the sample ID; lists what waits for review |
 | Review (`/observations/<id>`) | The original next to the readings; edit text, tags and sample; approve, reject; signature checks and review history |
 | Observations (`/history`) | Every observation with status, sample, reviewer and signature result; filters |
 | System (`/system`) | The AI services and models, hardware charts, time per AI step |
 
-- The camera and microphone are the browser's own (`getUserMedia`, `MediaRecorder`); the photo or
-  recording is then uploaded like a file.
+- The camera and microphone are the browser's own (`getUserMedia`, `MediaRecorder`); the photos and
+  the recording are then sent like files.
+- **Capture with** offers two groups, and only the chosen group's buttons are enabled. The page
+  asks the browser which devices exist (`enumerateDevices`, no permission prompt): with a camera or
+  microphone it starts on **Camera and microphone**; with neither, that choice is disabled and
+  **File upload** is chosen. Plugging a device in or out updates it.
+- What is captured waits in the **In this observation** list, in the browser, until **Read as one
+  observation** sends it all in one request.
 - While an observation is being read, the page asks for it again every 2 seconds.
 - The reviewer's name is kept in the browser's local storage, not on the server.
 
@@ -160,7 +173,7 @@ The official OpenVINO Model Server image, unchanged, serving the Qwen3-VL vision
 
 The performance-tools image used by the other suite apps. It reads CPU, GPU, NPU, memory and power
 from the host and serves them on port 9000. digitization-service passes them on at `/api/metrics`,
-and the UI's performance panel polls that every 3 seconds. It runs privileged on the host network
+and the UI's System page polls that every 3 seconds. It runs privileged on the host network
 because the hardware counters are only readable there.
 
 ### TPM
@@ -175,19 +188,25 @@ builds the record, signs it, and stores the exact signed bytes with the signatur
 
 ```json
 {
-  "schema": "hl-ai-data-digitization/confirmed-observation/v1",
+  "schema": "hl-ai-data-digitization/confirmed-observation/v2",
   "observation_id": "82204150ca864445a718af0383e2fbbe",
   "sample_id": "S-12",
   "sample_source": "scanned",
   "batch_id": "B-7",
-  "text": "S-12 looks cloudy, slight yellow tint after dextrose feed. Some foam on top.",
-  "tags": { "appearance": "turbid", "colour": "yellow", "foam": "slight" },
-  "source": {
-    "kind": "image", "name": "note-s12.jpg", "media_type": "image/jpeg",
-    "size_bytes": 74309, "sha256": "e0b25d33…"
-  },
+  "text": "S-12 looks cloudy, slight yellow tint after dextrose feed. Some foam on top.\n\nA few particles are visible.",
+  "tags": { "appearance": "turbid", "colour": "yellow", "foam": "slight", "particles": "few" },
+  "sources": [
+    {
+      "kind": "image", "name": "note-s12.jpg", "media_type": "image/jpeg",
+      "size_bytes": 74309, "sha256": "e0b25d33…"
+    },
+    {
+      "kind": "audio", "name": "voice-s12.wav", "media_type": "audio/wav",
+      "size_bytes": 267620, "sha256": "5a1c09f2…"
+    }
+  ],
   "extraction": {
-    "models": { "ocr": "…", "vision_language": "…", "tags": "…" },
+    "models": { "ocr": "…", "vision_language": "…", "speech_to_text": "…", "tags": "…" },
     "readings_sha256": "7b3fdf23…"
   },
   "review_history_sha256": "8f18344b…",
@@ -198,8 +217,11 @@ builds the record, signs it, and stores the exact signed bytes with the signatur
 ```
 
 The signed bytes are this record as canonical JSON: keys sorted, no spaces, UTF-8. The record holds
-digests of the original file, of the machine readings and of the review history, so one signature
-covers all of them.
+digests of every original file, of the machine readings and of the review history, so one signature
+covers all of them: the photos and the voice note of one observation are signed together.
+
+Records signed before an observation could hold several files have the schema `…/v1`, with one
+`source` object where v2 has the `sources` list. They are verified in the form they were signed in.
 
 ### Signing
 
@@ -272,7 +294,7 @@ is stored now and compares it with what was signed:
 | `signature` | The signed bytes, the signature or the stored public key were changed |
 | `key` | The record was signed with a key that is not this machine's (for example re-signed after a change) |
 | `record` | Text, tags, sample, how the sample ID was entered, batch, reviewer or approval time in the database differ from the signed record |
-| `original` | The original file was changed or removed |
+| `original` | Any of the original files was changed or removed |
 | `readings` | The stored machine readings were changed |
 | `history` | A review history entry was changed, added or removed |
 
@@ -282,11 +304,15 @@ is stored now and compares it with what was signed:
 data/evidence-store/
   observations.db                      observations and review history (SQLite)
   evidence/<observation id>/
-    original.<ext>                     the file exactly as uploaded
+    original-01.<ext>, -02.<ext> ...   the files exactly as uploaded, in the order captured
     pages/page-001.jpg ...             the pages as OCR and the vision-language model saw them
   keys/tpm/key.pub, key.priv           the TPM-wrapped signing key
   keys/software/private_key.pem        only when the software provider has signed
 ```
+
+A store made by an earlier version is upgraded in place when the service starts: database columns
+are added or merged, the files stay where they are (an observation from before several files keeps
+its `original.<ext>`), and signed records are not rewritten.
 
 ## API
 
@@ -297,7 +323,7 @@ Interactive docs: <http://127.0.0.1:8090/api/docs>.
 | `GET /api/status`, `/api/config`, `/api/metrics` | Service readiness; models, devices, tag vocabulary, limits; hardware metrics |
 | `GET /api/samples` | The sample registry |
 | `POST /api/samples/scan` | Read the sample ID from a photo of a tube label: multipart `file`. Returns `sample_id`, `valid`, `batch_id`, `method` (`barcode` or `text`), `read`, `suggestions` |
-| `POST /api/observations` | Capture: multipart `file`, optional `language`, `sample_id`, `sample_source` (`scanned` or `typed`), `captured_by`. Returns `202` |
+| `POST /api/observations` | Capture: multipart `file`, repeated to put several files in one observation; optional `language`, `sample_id`, `sample_source` (`scanned` or `typed`), `captured_by`. Returns `202` |
 | `GET /api/observations` | List; filters `status`, `sample_id`. Confirmed ones carry `verified` |
 | `GET /api/observations/{id}` | One observation with its review history |
 | `PATCH /api/observations/{id}` | Corrections in review: `reviewer` and any of `text`, `tags`, `sample_id` (with `sample_source`) |
@@ -306,7 +332,7 @@ Interactive docs: <http://127.0.0.1:8090/api/docs>.
 | `POST /api/observations/{id}/reject` | `reviewer`, `reason` |
 | `POST /api/observations/{id}/process` | Read a failed observation again |
 | `DELETE /api/observations/{id}` | Any observation that is not confirmed |
-| `GET /api/observations/{id}/original`, `/pages/{n}` | The original file; a page image |
+| `GET /api/observations/{id}/originals/{n}`, `/pages/{n}` | The n-th original file; the n-th page image, counted through all photos and scans |
 | `GET /api/observations/{id}/record`, `/verification` | The signed record; the verification checks |
 
 ## What is reused
@@ -324,7 +350,7 @@ are unchanged images.
 | Speech to text | OEP | The `intel/audio-analyzer` image, unchanged |
 | Vision-language model | OpenVINO Model Server | The official image, unchanged, as Smart Classroom also uses it |
 | Metrics | performance-tools | The `intel/retail-benchmark` image, unchanged |
-| Service layout | Medical Scribe (this suite) | Gateway, Next.js UI, FastAPI service, `configs/model-config.yaml`, Makefile targets, the performance panel |
+| Service layout | Medical Scribe (this suite) | Gateway, Next.js UI, FastAPI service, `configs/model-config.yaml`, Makefile targets, the hardware metrics on the System page |
 
 Smart Classroom's OCR and upload code is not used directly because both are tied to its own session
 folders, config loader and model manager, so they cannot be imported on their own.

@@ -5,10 +5,11 @@
 # service starts: after an edit run `make restart`.
 
 upload:
-  max_mb: 100                # one photo, scan or voice note; the gateway allows the same size
+  max_mb: 100                # all files of one observation together; the gateway allows the same
+  max_files: 10              # photos, scans and voice notes in one observation
 
 documents:
-  max_pages: 10              # a PDF with more pages is refused
+  max_pages: 10              # pages of one observation, over all its photos and scans
   render_dpi: 200            # PDF pages are rendered at this resolution
   page_max_side: 2000        # px; pages kept for review and OCR are scaled down to this
   vision_max_side: 1280      # px; pages sent to the vision-language model are scaled down to this

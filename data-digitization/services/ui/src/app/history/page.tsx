@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 'use client'
 
-import { FileText, Image as ImageIcon, Mic, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { ShieldAlert, ShieldCheck } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { api, formatTime, type ObservationStatus, SOURCE_LABEL, STATUS, TONE_PILL } from '@/lib/api'
+import { SourceIcon } from '@/components/source-icon'
+import { api, formatTime, type ObservationStatus, sourceSummary, STATUS, TONE_PILL } from '@/lib/api'
 import { usePolling } from '@/lib/use-polling'
-
-const SOURCE_ICON = { image: ImageIcon, pdf: FileText, audio: Mic }
 
 export default function HistoryPage() {
   const [status, setStatus] = useState<ObservationStatus | ''>('')
@@ -29,7 +28,7 @@ export default function HistoryPage() {
         <p className="text-xs font-semibold tracking-[0.18em] text-[#0068b5] uppercase">Evidence store</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">Observations</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Every captured observation with its original file, review history and, once confirmed, its signature. Each
+          Every captured observation with its original files, review history and, once confirmed, its signature. Each
           signature is checked again when this page loads.
         </p>
       </header>
@@ -79,18 +78,17 @@ export default function HistoryPage() {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {list.map((o) => {
-              const Icon = SOURCE_ICON[o.source_kind]
               return (
                 <tr key={o.id} className="hover:bg-slate-50">
                   <td className="max-w-md px-3 py-2">
                     <Link href={`/observations/${o.id}`} className="flex items-center gap-3">
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[#0068b5]">
-                        <Icon className="size-4" aria-hidden />
+                        <SourceIcon sources={o.sources} className="size-4" />
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate font-medium text-[#0068b5] hover:underline">{o.text.split('\n')[0] || o.source_name}</span>
+                        <span className="block truncate font-medium text-[#0068b5] hover:underline">{o.text.split('\n')[0] || o.sources[0]?.name}</span>
                         <span className="block truncate text-xs text-slate-500">
-                          {SOURCE_LABEL[o.source_kind]} · {formatTime(o.created_at)}
+                          {sourceSummary(o.sources)} · {formatTime(o.created_at)}
                         </span>
                       </span>
                     </Link>

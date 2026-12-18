@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """The evidence store: observations and their review history in SQLite, and next to it, per
-observation, the original file exactly as uploaded and the page images made from it.
+observation, its original files exactly as uploaded and the page images made from them.
 
     <DATA_DIR>/observations.db
-    <DATA_DIR>/evidence/<observation id>/original.<ext>
+    <DATA_DIR>/evidence/<observation id>/original-01.<ext>, original-02.<ext> ...
     <DATA_DIR>/evidence/<observation id>/pages/page-001.jpg ...
 
-File names come from the service, never from the upload."""
+An observation holds one or more files (photos, scans, voice notes) captured together. File names
+come from the service, never from the upload."""
 
 from __future__ import annotations
 
@@ -35,12 +36,7 @@ CREATE TABLE IF NOT EXISTS observations (
     status TEXT NOT NULL,
     error TEXT,
     warnings TEXT NOT NULL DEFAULT '[]',
-    source_kind TEXT NOT NULL,
-    source_name TEXT NOT NULL,
-    source_file TEXT NOT NULL,
-    source_media_type TEXT NOT NULL,
-    source_sha256 TEXT NOT NULL,
-    source_size INTEGER NOT NULL,
+    sources TEXT NOT NULL DEFAULT '[]',
     language TEXT NOT NULL DEFAULT 'auto',
     pages INTEGER NOT NULL DEFAULT 0,
     readings TEXT NOT NULL DEFAULT '{}',
@@ -74,7 +70,9 @@ CREATE TABLE IF NOT EXISTS review_events (
 CREATE INDEX IF NOT EXISTS review_events_observation ON review_events(observation_id, seq);
 """
 
-_JSON_COLUMNS = ("warnings", "readings", "comparison", "tags", "sample_suggestions", "timings")
+_JSON_COLUMNS = ("warnings", "sources", "readings", "comparison", "tags", "sample_suggestions", "timings")
+# The columns of a store from when an observation held exactly one file.
+_SINGLE_FILE_COLUMNS = ("source_kind", "source_name", "source_file", "source_media_type", "source_sha256", "source_size")
 _UPDATABLE = {
     "status", "error", "warnings", "pages", "readings", "comparison", "text", "tags", "sample_id",
     "sample_source", "sample_suggestions", "batch_id", "timings", "reviewed_by", "approved_at", "signed_payload",
@@ -105,10 +103,28 @@ def init_db() -> None:
     EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
     with _db() as conn:
         conn.executescript(SCHEMA)
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(observations)")}
         # A store made before sample_source existed: its sample IDs all came from the note.
-        if "sample_source" not in {row["name"] for row in conn.execute("PRAGMA table_info(observations)")}:
+        if "sample_source" not in columns:
             conn.execute("ALTER TABLE observations ADD COLUMN sample_source TEXT")
             conn.execute("UPDATE observations SET sample_source = 'note' WHERE sample_id IS NOT NULL")
+        # A store from when an observation held one file: that file becomes its only source.
+        if "source_file" in columns:
+            if "sources" not in columns:
+                conn.execute("ALTER TABLE observations ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'")
+            for row in conn.execute(f"SELECT id, pages, {', '.join(_SINGLE_FILE_COLUMNS)} FROM observations").fetchall():
+                source = {
+                    "kind": row["source_kind"],
+                    "name": row["source_name"],
+                    "file": row["source_file"],
+                    "media_type": row["source_media_type"],
+                    "sha256": row["source_sha256"],
+                    "size": row["source_size"],
+                    "pages": row["pages"],
+                }
+                conn.execute("UPDATE observations SET sources = ? WHERE id = ?", (json.dumps([source], ensure_ascii=False), row["id"]))
+            for column in _SINGLE_FILE_COLUMNS:
+                conn.execute(f"ALTER TABLE observations DROP COLUMN {column}")
 
 
 def _out(row: sqlite3.Row) -> dict[str, Any]:
@@ -120,29 +136,41 @@ def _out(row: sqlite3.Row) -> dict[str, Any]:
 
 # ------------------------------------------------------------- observations --
 def create(
-    source: dict[str, Any], data: bytes, language: str, sample_hint: str | None, sample_source: str, actor: str
+    files: list[tuple[dict[str, Any], bytes]], language: str, sample_hint: str | None, sample_source: str, actor: str
 ) -> dict[str, Any]:
-    """Stores the original file and a new observation in `processing`. `sample_source` says how the
-    person gave `sample_hint`: scanned | typed."""
+    """Stores the original files, in the order captured, and a new observation in `processing`.
+    `files` pairs each file's description (documents.Source) with its bytes; `sample_source` says
+    how the person gave `sample_hint`: scanned | typed."""
     observation_id = uuid.uuid4().hex
     folder = EVIDENCE_DIR / observation_id
     folder.mkdir(parents=True)
-    file_name = f"original{source['extension']}"
-    (folder / file_name).write_bytes(data)
-    digest = hashlib.sha256(data).hexdigest()
+    sources = []
+    for number, (source, data) in enumerate(files, start=1):
+        file_name = f"original-{number:02d}{source['extension']}"
+        (folder / file_name).write_bytes(data)
+        sources.append(
+            {
+                "kind": source["kind"],
+                "name": source["name"],
+                "file": file_name,
+                "media_type": source["media_type"],
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "size": len(data),
+                "pages": source["pages"],
+            }
+        )
     stamp = now()
     with _db() as conn:
         conn.execute(
-            "INSERT INTO observations (id, status, source_kind, source_name, source_file, source_media_type, "
-            "source_sha256, source_size, language, pages, sample_hint, sample_source, created_at, updated_at) "
-            "VALUES (?, 'processing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO observations (id, status, sources, language, pages, sample_hint, sample_source, created_at, updated_at) "
+            "VALUES (?, 'processing', ?, ?, ?, ?, ?, ?, ?)",
             (
-                observation_id, source["kind"], source["name"], file_name, source["media_type"],
-                digest, len(data), language, source["pages"], sample_hint,
-                sample_source if sample_hint else None, stamp, stamp,
+                observation_id, json.dumps(sources, ensure_ascii=False), language, sum(s["pages"] for s in sources),
+                sample_hint, sample_source if sample_hint else None, stamp, stamp,
             ),  # fmt: skip
         )
-        _add_event(conn, observation_id, actor, "captured", {"file": source["name"], "sha256": digest})
+        captured = {"files": [{"name": s["name"], "sha256": s["sha256"]} for s in sources]}
+        _add_event(conn, observation_id, actor, "captured", captured)
     return get(observation_id)
 
 
@@ -226,11 +254,13 @@ def events(observation_id: str) -> list[dict[str, Any]]:
 
 
 # -------------------------------------------------------------------- files --
-def original_path(observation: dict[str, Any]) -> Path:
-    return EVIDENCE_DIR / observation["id"] / observation["source_file"]
+def original_path(observation: dict[str, Any], number: int) -> Path:
+    """The observation's `number`-th original file, counted from 1 in the order captured."""
+    return EVIDENCE_DIR / observation["id"] / observation["sources"][number - 1]["file"]
 
 
 def page_path(observation_id: str, number: int) -> Path:
+    """Pages are numbered through all of the observation's photos and scans, in the order captured."""
     return EVIDENCE_DIR / observation_id / "pages" / f"page-{number:03d}.jpg"
 
 

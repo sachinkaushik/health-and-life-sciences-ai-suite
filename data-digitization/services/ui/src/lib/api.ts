@@ -19,16 +19,26 @@ export interface HistoryEvent {
   details: Record<string, unknown>
 }
 
+export type SourceKind = 'image' | 'pdf' | 'audio'
+
+/** One original file of an observation: a photo, a scan or a voice note. */
+export interface Source {
+  kind: SourceKind
+  name: string
+  media_type: string
+  sha256: string
+  size: number
+  /** Pages of a photo or scan; 0 for a voice note. */
+  pages: number
+}
+
 export interface Observation {
   id: string
   status: ObservationStatus
   error: string | null
   warnings: string[]
-  source_kind: 'image' | 'pdf' | 'audio'
-  source_name: string
-  source_media_type: string
-  source_sha256: string
-  source_size: number
+  /** The files captured together for this observation, in the order captured. */
+  sources: Source[]
   language: string
   pages: number
   readings: {
@@ -105,7 +115,7 @@ export interface AppConfig {
   vision_language: { model: string; device: string }
   signing: Signing
   tags: Record<string, { description: string; values: string[] }>
-  upload: { max_mb: number; max_pages: number; accept: string[] }
+  upload: { max_mb: number; max_files: number; max_pages: number; accept: string[] }
 }
 
 export interface Verification {
@@ -158,9 +168,10 @@ export const api = {
     return request<Observation[]>(`/observations${query.size ? `?${query}` : ''}`)
   },
   observation: (id: string) => request<Observation>(`/observations/${id}`),
-  capture: (file: File, options: { language: string; sampleId: string; sampleSource: SampleEntry; capturedBy: string }) => {
+  /** The files become one observation: read together, reviewed and signed as one record. */
+  capture: (files: File[], options: { language: string; sampleId: string; sampleSource: SampleEntry; capturedBy: string }) => {
     const form = new FormData()
-    form.append('file', file, file.name)
+    for (const file of files) form.append('file', file, file.name)
     form.append('language', options.language)
     if (options.sampleId) {
       form.append('sample_id', options.sampleId)
@@ -231,8 +242,21 @@ export const STATUS: Record<ObservationStatus, { label: string; tone: Tone }> = 
   error: { label: 'Failed', tone: 'danger' },
 }
 
-export const SOURCE_LABEL: Record<Observation['source_kind'], string> = {
+export const SOURCE_LABEL: Record<SourceKind, string> = {
   image: 'Photo',
   pdf: 'Scanned PDF',
   audio: 'Voice note',
+}
+
+const SOURCE_PLURAL: Record<SourceKind, string> = { image: 'photos', pdf: 'scanned PDFs', audio: 'voice notes' }
+
+/** What an observation was captured from: "Photo", or "2 photos + voice note". */
+export function sourceSummary(sources: Source[]): string {
+  if (sources.length === 1) return SOURCE_LABEL[sources[0].kind]
+  const parts = (['image', 'pdf', 'audio'] as const).flatMap((kind) => {
+    const count = sources.filter((s) => s.kind === kind).length
+    return count === 0 ? [] : [count === 1 ? SOURCE_LABEL[kind].toLowerCase() : `${count} ${SOURCE_PLURAL[kind]}`]
+  })
+  const summary = parts.join(' + ')
+  return summary.charAt(0).toUpperCase() + summary.slice(1)
 }

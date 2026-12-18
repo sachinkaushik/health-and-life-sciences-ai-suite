@@ -55,8 +55,10 @@ VLM_MAX_TOKENS = int(_generation.get("max_tokens", 1024))
 
 _app = _load(APP_CONFIG_FILE)
 _documents = _app.get("documents") or {}
+_upload = _app.get("upload") or {}
 
-MAX_UPLOAD_BYTES = int(float((_app.get("upload") or {}).get("max_mb", 100)) * 1024 * 1024)
+MAX_UPLOAD_BYTES = int(float(_upload.get("max_mb", 100)) * 1024 * 1024)
+MAX_FILES = int(_upload.get("max_files", 10))
 MAX_PAGES = int(_documents.get("max_pages", 10))
 RENDER_DPI = int(_documents.get("render_dpi", 200))
 PAGE_MAX_SIDE = int(_documents.get("page_max_side", 2000))

@@ -4,7 +4,7 @@
 
 import { Activity, CircleCheck, Cpu, Gauge, MemoryStick, TriangleAlert, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, type AppConfig, formatTime, SOURCE_LABEL } from '@/lib/api'
+import { api, type AppConfig, formatTime, sourceSummary } from '@/lib/api'
 import { usePolling } from '@/lib/use-polling'
 
 type Point = [string, ...number[]]
@@ -181,7 +181,7 @@ export default function SystemPage() {
               return (
                 <tr key={o.id}>
                   <td className="py-2 pr-4">
-                    <span className="font-medium">{SOURCE_LABEL[o.source_kind]}</span>
+                    <span className="font-medium">{sourceSummary(o.sources)}</span>
                     <span className="block text-xs text-slate-500">{formatTime(o.created_at)}</span>
                   </td>
                   <td className="py-2 pr-4">{seconds(t.ocr_seconds)}</td>

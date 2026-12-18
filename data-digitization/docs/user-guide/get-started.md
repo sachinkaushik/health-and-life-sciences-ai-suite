@@ -43,18 +43,26 @@ The sample registry [configs/samples.csv](../../configs/samples.csv) ships with 
 `S-10` to `S-13` (batch `B-7`) and `S-20`, `S-21` (batch `B-8`).
 
 1. Write on paper: `S-12 looks cloudy, slight yellow tint`. Photograph it.
-2. On **Capture**, choose **Upload file** (or **Take photo**). The observation page opens and shows
-   "Reading the page…" for some seconds.
-3. Compare the original on the left with **Two readings compared** and the **Observation text**.
+2. On **Capture**, choose **File upload** under **Capture with**, then **Choose files** and pick
+   the photo. With a camera on this computer, **Camera and microphone** and **Take photo** do the
+   same. The photo appears under **In this observation**.
+3. Choose **Read observation**. The observation page opens and shows "Reading the page…" for some
+   seconds.
+4. Compare the original on the left with **Two readings compared** and the **Observation text**.
    Correct the text where the reading is wrong.
-4. Check the **Lab tags** (`appearance: turbid`, `colour: yellow`) and the **Sample ID**
+5. Check the **Lab tags** (`appearance: turbid`, `colour: yellow`) and the **Sample ID**
    (`S-12`, "In the registry · batch B-7").
-5. Enter your name under **Reviewed by** and choose **Approve and sign**.
-6. The **Signature** panel shows what signed the record and the result of each verification check.
+6. Enter your name under **Reviewed by** and choose **Approve and sign**.
+7. The **Signature** panel shows what signed the record and the result of each verification check.
    **Observations** lists it as Confirmed and Verified.
 
 For a voice note, choose **Record voice**, say for example "Sample S 13 looks clear, no particles",
-and choose **Stop and send**.
+choose **Stop recording**, then **Read observation**.
+
+To capture a photo and a voice note as one observation, add both before reading: **Take photo**,
+then **Record voice** and **Stop recording** (or the other way round, or a photo while recording).
+Both are listed under **In this observation**; **Read as one observation** reads them together,
+and one **Approve and sign** signs both.
 
 When the note does not name its sample, choose **Scan label** next to the Sample ID field (on
 **Capture** or at review) and show the tube's barcode or printed ID to the camera, or type the ID.
@@ -72,7 +80,8 @@ When the note does not name its sample, choose **Scan label** next to the Sample
 |---|---|
 | System shows `Signing (software)` on a machine with a TPM | The service was started without the TPM device, usually with `docker compose up` instead of `make up`. Run `make up`. Check with `docker exec data-digitization-service ls -l /dev/tpmrm0`: a character device owned by the `tss` group id |
 | **Approve and sign** fails with "the TPM cannot be used" | `signing.provider` is `tpm` and the TPM is not reachable. See the row above, or set `auto` |
-| **Record voice** and **Take photo** are greyed out | The page is not on `localhost` or `https`. Forward the port (step 2) or upload a file |
+| **Camera and microphone** cannot be chosen | The browser found no camera or microphone, or the page is not on `localhost` or `https` (the text under the choice says which). Forward the port (step 2), plug in a device, or use **File upload** |
+| **Choose files** is greyed out | **Camera and microphone** is chosen. Choose **File upload** |
 | An AI service stays "not ready" | `make logs SERVICE=ovms` (or `audio-analyzer`, `digitization-service`). The first start waits for the model download |
 | "Text reading (OCR) failed" warning on an observation | The OCR models could not be downloaded (no network or proxy at first start). Fix the proxy, `make download-models`, then `make restart` |
 | A photo from an iPhone is refused | HEIC is not accepted. Set the camera to "Most compatible" (JPEG) or convert the photo |

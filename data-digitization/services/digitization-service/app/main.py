@@ -84,7 +84,9 @@ PersonName = Annotated[str, Field(min_length=1, max_length=100), AfterValidator(
 
 def _public(observation: dict[str, Any], verification: bool = False) -> dict[str, Any]:
     """An observation as the API returns it: with the registry's view of its sample."""
-    out = {k: v for k, v in observation.items() if k not in ("source_file", "sample_hint")}
+    out = {k: v for k, v in observation.items() if k != "sample_hint"}
+    # The stored file names are the service's own.
+    out["sources"] = [{k: v for k, v in source.items() if k != "file"} for source in observation["sources"]]
     sample = samples.find(observation["sample_id"])
     out["sample_valid"] = sample is not None
     if observation["status"] != "approved":
@@ -95,10 +97,10 @@ def _public(observation: dict[str, Any], verification: bool = False) -> dict[str
     return out
 
 
-async def _read_upload(file: UploadFile) -> tuple[bytes, documents.Source]:
-    data = await file.read(config.MAX_UPLOAD_BYTES + 1)
-    if len(data) > config.MAX_UPLOAD_BYTES:
-        raise HTTPException(413, f"The file is larger than {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+async def _read_upload(file: UploadFile, limit: int = config.MAX_UPLOAD_BYTES) -> tuple[bytes, documents.Source]:
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, f"The upload is larger than {config.MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
     if not data:
         raise HTTPException(400, "The file is empty")
     try:
@@ -139,6 +141,7 @@ async def app_config() -> dict[str, Any]:
         "tags": tags.vocabulary(),
         "upload": {
             "max_mb": config.MAX_UPLOAD_BYTES // (1024 * 1024),
+            "max_files": config.MAX_FILES,
             "max_pages": config.MAX_PAGES,
             "accept": [*documents.IMAGE_EXTENSIONS, *documents.PDF_EXTENSIONS, *documents.AUDIO_EXTENSIONS],
         },
@@ -172,20 +175,31 @@ async def list_observations(
 
 @app.post("/api/observations", status_code=202)
 async def capture(
-    file: Annotated[UploadFile, File()],
+    file: Annotated[list[UploadFile], File()],
     language: Annotated[str, Form(pattern="^[a-z]{2,8}$")] = config.STT_LANGUAGE,
     sample_id: Annotated[str | None, Form(max_length=64)] = None,
     sample_source: Annotated[Literal["scanned", "typed"], Form()] = "typed",
     captured_by: Annotated[str, Form(max_length=100)] = "",
 ) -> dict[str, Any]:
-    """Stores a photo, scan or voice note as evidence and starts reading it; poll the observation."""
-    data, source = await _read_upload(file)
+    """Stores the photos, scans and voice notes sent together (repeat `file`) as the evidence of one
+    observation and starts reading them; poll the observation."""
+    if len(file) > config.MAX_FILES:
+        raise HTTPException(413, f"An observation holds at most {config.MAX_FILES} files")
+    files: list[tuple[dict[str, Any], bytes]] = []
+    remaining = config.MAX_UPLOAD_BYTES
+    for upload in file:
+        data, source = await _read_upload(upload, remaining)
+        remaining -= len(data)
+        files.append((dataclasses.asdict(source), data))
+    pages = sum(source["pages"] for source, _ in files)
+    if pages > config.MAX_PAGES:
+        raise HTTPException(413, f"The observation has {pages} pages; the limit is {config.MAX_PAGES}")
     try:
         actor = _person(captured_by)
     except ValueError:
         actor = "unknown"
     observation = await asyncio.to_thread(
-        store.create, dataclasses.asdict(source), data, language, (sample_id or "").strip() or None, sample_source, actor
+        store.create, files, language, (sample_id or "").strip() or None, sample_source, actor
     )
     pipeline.start(observation["id"])
     return _public(observation)
@@ -268,10 +282,10 @@ async def approve(observation_id: ObservationId, body: Reviewer) -> dict[str, An
         "reviewed_by": body.reviewer,
         "approved_at": store.now(),
     }
-    source_sha256 = await asyncio.to_thread(store.sha256_file, store.original_path(observation))
-    if source_sha256 != observation["source_sha256"]:
-        raise HTTPException(409, "The original file is missing or has changed since it was captured")
-    payload = records.canonical(records.build(reviewed, store.events(observation_id), source_sha256))
+    digests = await asyncio.to_thread(records.source_digests, observation)
+    if digests != [source["sha256"] for source in observation["sources"]]:
+        raise HTTPException(409, "An original file is missing or has changed since it was captured")
+    payload = records.canonical(records.build(reviewed, store.events(observation_id), digests))
     try:
         signature = await asyncio.to_thread(signing.sign, payload)
     except signing.SigningUnavailable as exc:
@@ -309,7 +323,7 @@ async def reject(observation_id: ObservationId, body: Rejection) -> dict[str, An
 
 @app.post("/api/observations/{observation_id}/process", status_code=202)
 async def process_again(observation_id: ObservationId) -> dict[str, Any]:
-    """Reads the stored original again, after a failure."""
+    """Reads the stored originals again, after a failure."""
     observation = store.get(observation_id)
     if observation["status"] != "error" or pipeline.is_running(observation_id):
         raise HTTPException(409, "Only an observation that failed can be processed again")
@@ -328,24 +342,27 @@ async def delete_observation(observation_id: ObservationId) -> None:
 
 
 # ----------------------------------------------------------------- evidence --
-@app.get("/api/observations/{observation_id}/original")
-async def original(observation_id: ObservationId) -> FileResponse:
-    """The file exactly as it was uploaded."""
+@app.get("/api/observations/{observation_id}/originals/{number}")
+async def original(observation_id: ObservationId, number: Annotated[int, Path(ge=1, le=999)]) -> FileResponse:
+    """One of the observation's files exactly as it was uploaded, counted from 1 in the order captured."""
     observation = store.get(observation_id)
-    path = store.original_path(observation)
+    if number > len(observation["sources"]):
+        raise LookupError(observation_id)
+    path = store.original_path(observation, number)
     if not path.is_file():
         raise LookupError(observation_id)
     return FileResponse(
         path,
-        media_type=observation["source_media_type"],
-        filename=f"observation-{observation_id[:8]}{path.suffix}",
+        media_type=observation["sources"][number - 1]["media_type"],
+        filename=f"observation-{observation_id[:8]}-{number}{path.suffix}",
         headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
     )
 
 
 @app.get("/api/observations/{observation_id}/pages/{number}")
 async def page(observation_id: ObservationId, number: Annotated[int, Path(ge=1, le=999)]) -> FileResponse:
-    """A page of the photo or scan, as OCR and the vision-language model saw it."""
+    """A page of the observation's photos and scans, as OCR and the vision-language model saw it.
+    Pages are numbered through all of them, in the order captured."""
     store.get(observation_id)
     path = store.page_path(observation_id, number)
     if not path.is_file():
