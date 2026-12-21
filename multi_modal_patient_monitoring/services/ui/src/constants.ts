@@ -24,8 +24,8 @@ export const WORKLOADS = [
     id: 'ai-ecg',
     name: 'AI-ECG',
     color: '#0071c5',
-    description: 'AI-powered ECG Analysis with 12-lead classification',
-    dataKeys: ['prediction', 'filename'] as const, // AI prediction keys
+    description: 'ECG rhythm and waveform analysis by lead',
+    dataKeys: ['lead', 'prediction', 'PR', 'QRS', 'QT', 'filename'] as const,
     hasWaveform: true,
   },
   {
@@ -82,7 +82,7 @@ export const WORKLOAD_INFO = [
     name: 'AI-ECG',
     fullName: 'Artificial Intelligence Enhanced Electrocardiogram',
     description: 'Automated ECG signal analysis with AI-powered arrhythmia detection. Provides real-time cardiac rhythm monitoring and classification.',
-    metrics: ['ECG Waveform', 'Arrhythmia Classification', 'Heart Rate Variability (HRV)'],
+    metrics: ['ECG Waveform', 'Rhythm Classification', 'PR, QRS and QT Intervals'],
     medicalTerms: [
       { term: 'ECG/EKG', full: 'Electrocardiogram' },
       { term: 'AI-ECG', full: 'AI-Enhanced ECG' },
@@ -136,8 +136,10 @@ export const MEDICAL_UNITS = [
 ];
 
 export const ECG_CLASSIFICATIONS = [
-  { code: 'N', name: 'Normal Sinus Rhythm', description: 'Regular heart rhythm with normal P-QRS-T pattern' },
-  { code: 'AF', name: 'Atrial Fibrillation', description: 'Irregular, rapid atrial activity without distinct P-waves' },
-  { code: 'O', name: 'Other Rhythm', description: 'Any rhythm not classified as Normal or Atrial Fibrillation' },
-  { code: '~', name: 'Too Noisy', description: 'Signal quality too poor for accurate classification' }
+  { code: 'sinus', name: 'Sinus Rhythm', description: 'Rhythm originating from the sinus node' },
+  { code: 'afib', name: 'Atrial Fibrillation', description: 'Irregular atrial rhythm' },
+  { code: 'avb', name: 'Atrioventricular Block', description: 'Impaired conduction from atria to ventricles' },
+  { code: 'bbb', name: 'Bundle Branch Block', description: 'Delayed conduction through a bundle branch' },
+  { code: 'paced', name: 'Paced Rhythm', description: 'Model label for pacing' },
+  { code: 'ventricular', name: 'Ventricular Rhythm', description: 'Rhythm arising from the ventricles' }
 ];

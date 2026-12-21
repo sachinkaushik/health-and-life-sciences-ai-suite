@@ -9,6 +9,7 @@
 # Optional runtime overrides:
 #   SOURCE=basler SOURCE_ARG=<SERIAL_NUMBER>
 #   CAMERA_TRIGGER=vsync FULLSCREEN=1 LATENCY_TRACE=1
+#   WIDTH=1920 HEIGHT=1080 DISPLAY_SCALE=0.5
 
 services:
   endoscopy-poc:
@@ -39,6 +40,9 @@ services:
       EXPOSURE_US: ${EXPOSURE_US:-}
       PRESENTER: ${PRESENTER:-auto}
       FULLSCREEN: ${FULLSCREEN:-0}
+      WIDTH: ${WIDTH:-1280}
+      HEIGHT: ${HEIGHT:-720}
+      DISPLAY_SCALE: ${DISPLAY_SCALE:-1.0}
       LATENCY_TRACE: ${LATENCY_TRACE:-0}
       HEADLESS: ${HEADLESS:-0}
       CPU_CAPTURE: ${CPU_CAPTURE:-}

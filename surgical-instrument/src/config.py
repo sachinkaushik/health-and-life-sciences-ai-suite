@@ -48,7 +48,7 @@ class Config:
     # display / output
     headless: bool
     presenter: str       # auto | gl | cv2  (gl = vsync-locked OpenGL present)
-    fullscreen: bool     # GL: fullscreen direct-scanout (bypass compositor, low latency)
+    fullscreen: bool     # fullscreen window (GL: direct-scanout, bypasses the compositor)
     display_scale: float
     record_path: str | None
     detection_ttl_ms: int
@@ -103,9 +103,10 @@ def parse_config(argv: list[str] | None = None) -> Config:
                    help="display backend: auto (GL vsync, else cv2) | gl (vsync-locked "
                         "OpenGL) | cv2 (legacy imshow, no vsync)")
     p.add_argument("--fullscreen", action="store_true", default=_env("FULLSCREEN", "0") != "0",
-                   help="GL presenter only: fullscreen + immediate present (vsync off) so the "
-                        "compositor is bypassed (direct scanout). Biggest photon-to-pixel win "
-                        "on a normal desktop; may tear.")
+                   help="fullscreen display window. GL presenter: fullscreen + immediate "
+                        "present (vsync off) so the compositor is bypassed (direct scanout); "
+                        "biggest photon-to-pixel win on a normal desktop, may tear. "
+                        "cv2 presenter: frame scaled on the CPU to fit the monitor.")
     p.add_argument("--display-scale", type=float, default=float(_env("DISPLAY_SCALE", "1.0")))
     p.add_argument("--record", default=_env("RECORD", ""), help="path to write annotated .mp4/.avi")
     p.add_argument("--detection-ttl-ms", type=int, default=int(_env("DETECTION_TTL_MS", "200")))

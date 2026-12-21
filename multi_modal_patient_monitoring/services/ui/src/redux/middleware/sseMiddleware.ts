@@ -96,6 +96,11 @@ export const sseMiddleware: Middleware = (store) => {
           } else if (workloadType === 'ai-ecg') {
             // AI-ECG sends: inference object + waveform
             parsedData.prediction = payload.inference ?? 'Unknown';
+            parsedData.analysis = payload.openecg ?? null;
+            parsedData.lead = payload.openecg?.display_lead ?? null;
+            parsedData.PR = payload.openecg?.intervals_ms?.pr ?? null;
+            parsedData.QRS = payload.openecg?.intervals_ms?.qrs_duration ?? null;
+            parsedData.QT = payload.openecg?.intervals_ms?.qt ?? null;
             parsedData.filename = payload.file ?? 'Unknown';
 
             // Waveform

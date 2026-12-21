@@ -10,7 +10,7 @@ hide_directive-->
 
 ## Version 2026.3.0
 
-**Release Date**: December 7, 2026
+**Release Date**: December 10, 2026
 
 This is the initial release of the Ultrasound Ovarian Segmentation sample application.
 

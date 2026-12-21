@@ -4,6 +4,7 @@ import minimizeIcon from '../../assets/images/minimize.svg';
 import Pose3DVisualizer from './Pose3DVisualizer';
 import { useAppSelector } from '../../redux/hooks';
 import { workloadDisplayName, workloadDisplayDescription } from '../../constants';
+import ECGLeadReview from './ECGLeadReview';
 import '../../assets/css/WorkloadCard.css';
 
 interface WorkloadConfig {
@@ -65,6 +66,9 @@ const WorkloadCard: React.FC<WorkloadCardProps> = ({
     error: '#dc3545',
   };
 
+  const [heldRecord, setHeldRecord] = React.useState<typeof latestVitals | null>(null);
+  const ecgRecord = isExpanded && heldRecord ? heldRecord : latestVitals;
+
   const formatValue = (key: string, value: any) => {
     if (value === undefined || value === null) return '--';
     if (key === 'prediction') return String(value);
@@ -97,6 +101,9 @@ const WorkloadCard: React.FC<WorkloadCardProps> = ({
       BP_DIA: 'mmHg',
       BP_SYS: 'mmHg',
       prediction: '',
+      PR: 'ms',
+      QRS: 'ms',
+      QT: 'ms',
       joints: '',
       confidence: '%',
       activity: '',
@@ -328,6 +335,10 @@ const WorkloadCard: React.FC<WorkloadCardProps> = ({
             </div>
           )}
         </div>
+      ) : config.id === 'ai-ecg' ? (
+        Object.keys(ecgRecord.analysis?.by_lead ?? {}).length ? <ECGLeadReview analysis={ecgRecord.analysis} filename={ecgRecord.filename}
+          expanded={isExpanded} held={Boolean(heldRecord)}
+          onHold={() => setHeldRecord(ecgRecord)} onResume={() => setHeldRecord(null)} /> : <div className="no-vitals">Waiting for data...</div>
       ) : (
         <>
           {/* ✅ For other workloads: Show vitals */}
@@ -360,7 +371,7 @@ const WorkloadCard: React.FC<WorkloadCardProps> = ({
                 {config.id === 'rppg'
                   ? `Respiratory Waveform (${waveform.length} samples @ 30Hz)`
                   : config.id === 'ai-ecg'
-                  ? `ECG Waveform (${waveform.length} samples @ 360Hz)`
+                  ? `ECG Waveform (${waveform.length} samples)`
                   : 'Waveform'}
               </h4>
               <canvas

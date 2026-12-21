@@ -63,14 +63,28 @@ case $INSTALL_DRIVER_VERSION in \
 	dpkg -i *.deb && rm -Rf /tmp/gpu_deps ; \
 ;; \
 "26.27.39122") \
-	mkdir /tmp/gpu_deps && cd /tmp/gpu_deps ; \
-	curl -L -O https://github.com/intel/compute-runtime/releases/download/26.27.39122.11/libze-intel-gpu1_26.27.39122.11-0_amd64.deb; \
-	curl -L -O https://github.com/intel/compute-runtime/releases/download/26.27.39122.11/intel-opencl-icd_26.27.39122.11-0_amd64.deb; \
-	curl -L -O https://github.com/intel/compute-runtime/releases/download/26.27.39122.11/libigdgmm12_22.10.0_amd64.deb; \
-	curl -L -O https://github.com/intel/compute-runtime/releases/download/26.27.39122.11/intel-ocloc_26.27.39122.11-0_amd64.deb; \
-	curl -L -O https://github.com/intel/intel-graphics-compiler/releases/download/v2.38.2/intel-igc-core-2_2.38.2+22051_amd64.deb; \
-	curl -L -O https://github.com/intel/intel-graphics-compiler/releases/download/v2.38.2/intel-igc-opencl-2_2.38.2+22051_amd64.deb; \
-	dpkg -i *.deb && rm -Rf /tmp/gpu_deps ; \
+        set -e
+        mkdir /tmp/gpu_deps
+        cd /tmp/gpu_deps
+        runtime_url=https://github.com/intel/compute-runtime/releases/download/26.27.39122.11
+        compiler_url=https://github.com/intel/intel-graphics-compiler/releases/download/v2.38.2
+        fetch_package() {
+                local filename=${1##*/}
+                if [[ -f /opt/ecg-driver-packages/$filename ]]; then
+                        cp "/opt/ecg-driver-packages/$filename" .
+                else
+                        curl -fLO --retry 3 "$1"
+                fi
+        }
+        for package in libze-intel-gpu1 intel-opencl-icd intel-ocloc; do
+                fetch_package "${runtime_url}/${package}_26.27.39122.11-0_amd64.deb"
+        done
+        fetch_package "${runtime_url}/libigdgmm12_22.10.0_amd64.deb"
+        for package in intel-igc-core-2 intel-igc-opencl-2; do
+                fetch_package "${compiler_url}/${package}_2.38.2+22051_amd64.deb"
+        done
+        apt-get update
+        apt-get install -y --no-install-recommends ./*.deb
 ;; \
 *) \
         dpkg -P intel-gmmlib intel-igc-core intel-igc-opencl intel-level-zero-gpu intel-ocloc intel-opencl intel-opencl-icd && \

@@ -43,6 +43,28 @@ def load_ecg(record):
         with open(record, 'rb') as fid:
             ecg = np.fromfile(fid, dtype=np.int16)
 
-    trunc_samp = STEP * int(len(ecg) / STEP)
-    return ecg[:trunc_samp]
+    return ecg
+
+
+def load_recording(record):
+    mat = sio.loadmat(record, squeeze_me=True)
+    if 'val' not in mat:
+        raise ValueError('Missing ECG sample array: val')
+    values = np.asarray(mat['val'])
+    if values.ndim == 1:
+        values = values[None, :]
+    if values.ndim != 2 or not 1 <= values.shape[0] <= 12:
+        raise ValueError('Expected 1 to 12 leads in rows and samples in columns')
+    if values.shape[0] > 1 and not {'lead_names', 'fs', 'counts_per_mv'} <= mat.keys():
+        raise ValueError('Multi-lead ECG requires lead_names, fs, and counts_per_mv')
+    names = [str(name).strip() for name in np.atleast_1d(mat.get('lead_names', 'ECG'))]
+    if len(names) != values.shape[0] or not all(names) or len(set(names)) != len(names):
+        raise ValueError('Expected one unique name per lead')
+    rate = float(mat.get('fs', 300))
+    gain = float(mat.get('counts_per_mv', 1000))
+    if not rate.is_integer() or not 1 <= rate <= 10000 or not np.isfinite(gain) or gain <= 0:
+        raise ValueError('Expected a positive integer sample rate and a positive finite gain')
+    if not np.isrealobj(values) or not np.issubdtype(values.dtype, np.number) or not np.isfinite(values).all():
+        raise ValueError('Expected finite real ECG samples')
+    return names, values, int(rate), gain
 

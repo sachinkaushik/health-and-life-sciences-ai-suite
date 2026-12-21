@@ -139,8 +139,7 @@ exits non-zero if any hard requirement is missing.
 To rebuild the model from scratch (e.g. after a dataset change):
 
 ```bash
-rm -rf models/yolo11n_polyp/best_openvino_model \
-       models/yolo11n_polyp/.trained_ok \
+rm -rf models/ \
        datasets/REAL-Colon/data.yaml
 make backend-bootstrap
 ```

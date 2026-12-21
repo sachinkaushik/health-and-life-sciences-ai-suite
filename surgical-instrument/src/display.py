@@ -37,6 +37,7 @@ falls back down the chain to cv2 and finally to headless.
 """
 from __future__ import annotations
 
+import ctypes
 import logging
 from typing import Protocol
 
@@ -46,6 +47,47 @@ import numpy as np
 log = logging.getLogger("display")
 
 WINDOW_TITLE = "Endoscopy Demo"
+
+
+class _XRRMonitorInfo(ctypes.Structure):
+    """``XRRMonitorInfo`` from Xrandr.h."""
+
+    _fields_ = [("name", ctypes.c_ulong), ("primary", ctypes.c_int), ("automatic", ctypes.c_int),
+                ("noutput", ctypes.c_int), ("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("width", ctypes.c_int), ("height", ctypes.c_int),
+                ("mwidth", ctypes.c_int), ("mheight", ctypes.c_int), ("outputs", ctypes.c_void_p)]
+
+
+def _primary_monitor_size() -> tuple[int, int] | None:
+    """Pixel size of the primary monitor (XRandR), or None if it cannot be read."""
+    try:
+        x11, xrr = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXrandr.so.2")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        xrr.XRRGetMonitors.restype = ctypes.POINTER(_XRRMonitorInfo)
+        xrr.XRRGetMonitors.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+                                       ctypes.POINTER(ctypes.c_int)]
+        xrr.XRRFreeMonitors.argtypes = [ctypes.POINTER(_XRRMonitorInfo)]
+    except (OSError, AttributeError):
+        return None
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        return None
+    try:
+        count = ctypes.c_int(0)
+        monitors = xrr.XRRGetMonitors(dpy, x11.XDefaultRootWindow(dpy), 1, ctypes.byref(count))
+        if not monitors:
+            return None
+        try:
+            found = [monitors[i] for i in range(count.value)]
+            m = next((m for m in found if m.primary), found[0]) if found else None
+            return (m.width, m.height) if m else None
+        finally:
+            xrr.XRRFreeMonitors(monitors)
+    finally:
+        x11.XCloseDisplay(dpy)
 
 
 class Presenter(Protocol):
@@ -65,11 +107,53 @@ class CV2Presenter:
 
     vsync = False
 
-    def __init__(self, width: int, height: int, scale: float) -> None:
+    def __init__(self, width: int, height: int, scale: float, fullscreen: bool = False) -> None:
         cv2.namedWindow(WINDOW_TITLE, cv2.WINDOW_NORMAL)
-        cv2.resizeWindow(WINDOW_TITLE, int(width * scale), int(height * scale))
+        # Fullscreen: the Qt highgui window never enlarges an image to fill itself
+        # (it only shrinks one that is too big), so present() scales every frame
+        # onto this black, monitor-sized canvas instead.
+        self._canvas: np.ndarray | None = None
+        self._fullscreen = fullscreen
+        if fullscreen:
+            # Let Qt see the window get mapped first: a fullscreen request sent
+            # straight after namedWindow() is sometimes dropped by the window
+            # manager (about 1 start in 8 under GNOME).
+            cv2.waitKey(100)
+            cv2.setWindowProperty(WINDOW_TITLE, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+            size = _primary_monitor_size()
+            if size:
+                self._canvas = np.zeros((size[1], size[0], 3), np.uint8)
+            else:
+                log.warning("display: cannot read the monitor size — fullscreen frame is shown unscaled")
+        else:
+            cv2.resizeWindow(WINDOW_TITLE, int(width * scale), int(height * scale))
+
+    def _fit(self, frame_bgr: np.ndarray) -> np.ndarray:
+        """Scale the frame (aspect ratio preserved) onto the monitor-sized canvas."""
+        ch, cw = self._canvas.shape[:2]
+        h, w = frame_bgr.shape[:2]
+        if (w, h) == (cw, ch):
+            return frame_bgr  # already monitor-sized: nothing to scale or pad
+        s = min(cw / w, ch / h)
+        fw, fh = max(1, int(w * s)), max(1, int(h * s))
+        x, y = (cw - fw) // 2, (ch - fh) // 2
+        self._canvas[y:y + fh, x:x + fw] = (
+            frame_bgr if (fw, fh) == (w, h) else cv2.resize(frame_bgr, (fw, fh)))
+        return self._canvas
+
+    def _keep_fullscreen(self) -> None:
+        """Ask again if the window manager dropped the fullscreen request after all."""
+        try:
+            if cv2.getWindowProperty(WINDOW_TITLE, cv2.WND_PROP_FULLSCREEN) != cv2.WINDOW_FULLSCREEN:
+                cv2.setWindowProperty(WINDOW_TITLE, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+        except cv2.error:
+            pass  # window closed by the user: imshow() below re-creates it
 
     def present(self, frame_bgr: np.ndarray) -> bool:
+        if self._fullscreen:
+            self._keep_fullscreen()
+        if self._canvas is not None:
+            frame_bgr = self._fit(frame_bgr)
         cv2.imshow(WINDOW_TITLE, frame_bgr)
         return (cv2.waitKey(1) & 0xFF) != 27  # ESC -> stop
 
@@ -211,8 +295,9 @@ def create_presenter(headless: bool, presenter: str, width: int, height: int,
 
     # Explicit cv2, or fallback from gl/auto.
     try:
-        p = CV2Presenter(width, height, scale)
-        log.info("display: OpenCV imshow presenter (NOT vsync-locked)")
+        p = CV2Presenter(width, height, scale, fullscreen=fullscreen)
+        log.info("display: OpenCV imshow presenter (%s, NOT vsync-locked)",
+                 "fullscreen" if fullscreen else "windowed")
         return p
     except cv2.error as exc:
         log.warning("display: no usable display (%s) — continuing headless (log/record only)", exc)
