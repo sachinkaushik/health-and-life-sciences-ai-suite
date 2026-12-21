@@ -45,7 +45,8 @@ class AIECGClient:
                 "metric": "ECG",
                 "timestamp": int(time.time() * 1000),
                 "waveform": signal,
-                "waveform_frequency_hz": 300,
+                "waveform_frequency_hz": data.get("waveform_frequency_hz", 300),
+                "openecg": data.get("openecg"),
                 "inference": result,
                 "file": filename, 
             }

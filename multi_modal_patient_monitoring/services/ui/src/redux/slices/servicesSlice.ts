@@ -93,6 +93,10 @@ const servicesSlice = createSlice({
         }
 
       } else if (workloadId === 'ai-ecg') {
+        state.workloads[workloadId].latestData.analysis = data.analysis ?? null;
+        for (const key of ['lead', 'PR', 'QRS', 'QT']) {
+          state.workloads[workloadId].latestData[key] = data[key] ?? null;
+        }
         // AI-ECG sends: prediction, filename, waveform, waveformFrequency
         if (data.prediction !== undefined) {
           state.workloads[workloadId].latestData.prediction = data.prediction;

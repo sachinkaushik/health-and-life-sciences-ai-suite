@@ -72,12 +72,17 @@
 
 12. Reset the trained-model cache
     - The bootstrap step is cache-first. To rebuild from scratch after a
-      dataset or config change:
+      dataset or config change, remove the whole `models/` directory (the
+      exported IR, the `.trained_ok` marker, and the training run under
+      `models/yolo11n_xpu/`), then bootstrap again:
       ```bash
-      rm -rf models/yolo11n_polyp/best_openvino_model \
-             models/yolo11n_polyp/.trained_ok
+      rm -rf models/
       make backend-bootstrap
       ```
+    - Use the same reset when `make backend-bootstrap` fails with
+      `Permission denied: '.../models/yolo11n_xpu'`. Running `make up` before
+      a model exists lets Docker create `models/` owned by root, and the
+      bootstrap then cannot write into it.
 
 13. Missing demo video for `SOURCE=file`
     - Place any endoscopic video at `videos/polyp_test.mp4`, or generate one

@@ -42,15 +42,23 @@ make up LOWLATENCY=1 CAMERA_TRIGGER=vsync VSYNC_DIVISOR=2 SERIAL=<SERIAL_NUMBER>
 | `CAMERA_TRIGGER` | `off` / `software` / `vsync` | `off` = free-run; `software` = expose just-in-time; `vsync` = phase-lock capture to display vblank (present-completion trigger). Requires the OpenGL presenter. |
 | `VSYNC_DIVISOR` | integer | vsync only: capture every Nth vblank. `1` on 60 Hz; raise on higher-refresh panels. |
 | `EXPOSURE_US` | microseconds | Fixed shutter time. Empty leaves the camera as-is. Lower = less latency and motion blur, but darker — validate illumination. |
+| `WIDTH` / `HEIGHT` | pixels | Capture resolution for camera sources (default `1280` / `720`). A Basler ROI is clamped to the sensor maximum. `SOURCE=file` keeps the video's own size. |
 
 ## Display knobs
 
 | Param | Values | Effect |
 |---|---|---|
 | `PRESENTER` | `auto` / `gl` / `cv2` | Display backend. `auto` picks GL when available. |
-| `FULLSCREEN` | `0` / `1` | `1` = fullscreen OpenGL, unredirected (direct scanout, ~1-2 fewer frames). `0` = windowed. |
+| `FULLSCREEN` | `0` / `1` | `1` = fullscreen with either presenter. OpenGL: unredirected (direct scanout, ~1-2 fewer frames). OpenCV: the frame is scaled on the CPU to fit the monitor, aspect ratio preserved. `0` = windowed. |
+| `DISPLAY_SCALE` | float | Windowed size = frame size × scale, for example `0.5` for a half-size window (default `1.0`). Ignored when `FULLSCREEN=1`. |
 | `LATENCY_TRACE` | `0` / `1` | Emit per-stage latency CSV to stdout. |
 | `HEADLESS` | `0` / `1` | `1` = no display window (log-only). |
+
+Example:
+
+```bash
+make up SOURCE=file SOURCE_ARG=/videos/polyp_test.mp4 FULLSCREEN=0 DISPLAY_SCALE=0.5
+```
 
 ## Inference knobs
 
@@ -118,7 +126,7 @@ window).
 | `--camera-fps` | `CAMERA_FPS` | `0` | Basler capture-rate cap (0 = free-running) |
 | `--headless` | `HEADLESS` | off | no window (benchmark / server) |
 | `--presenter` | `PRESENTER` | `auto` | `auto` / `gl` / `cv2` |
-| `--fullscreen` | `FULLSCREEN` | off | GL fullscreen direct-scanout |
+| `--fullscreen` | `FULLSCREEN` | off | fullscreen window (GL: direct-scanout) |
 | `--camera-trigger` | `CAMERA_TRIGGER` | `off` | `off` / `software` / `vsync` |
 | `--vsync-divisor` | `VSYNC_DIVISOR` | `1` | vsync: capture every Nth vblank |
 | `--latency-trace` | `LATENCY_TRACE` | off | per-stage latency CSV |

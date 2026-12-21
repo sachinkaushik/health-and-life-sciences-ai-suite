@@ -201,7 +201,7 @@ copy of all three workloads, on the same recorded inputs.
 
 | Stage | What happens |
 |---|---|
-| Input | Six single-lead ECG records (`A00001.mat` and so on) in `services/ai-ecg/backend/data`, in the PhysioNet/CinC 2017 AF-challenge format, sampled at 300 Hz |
+| Input | PTB-XL 12-lead ECG recordings in `services/ai-ecg/backend/data`, sampled at 500 Hz |
 | Trigger | Each call to `GET :8000/predict_stream_next` processes the next file, wrapping round after the last one |
 | Model | HuBERT-ECG small (Hugging Face, converted to OpenVINO IR FP16) on `ECG_DEVICE`. The signal is truncated or zero-padded to 5000 samples. The model returns an embedding (a feature vector) and the inference time |
 | Rhythm label | Signal-processing rules in `inference/signal_classifier.py`, not the HuBERT model (see below) |

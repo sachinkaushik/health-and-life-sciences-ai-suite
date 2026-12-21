@@ -7,8 +7,9 @@ from openvino import Core, PartialShape, Type, save_model
 from openvino import opset13 as opset
 
 import load
-from inference.signal_classifier import classify_ecg
 from inference_metrics import instrument
+from inference.openecg_analysis import analyze_lead
+from scipy.signal import resample_poly
 
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -108,13 +109,15 @@ class HubertECGInferenceEngine:
 
         return seq[None, :]  # shape (1, target_len)
 
-    def predict(self, filename: str) -> Dict[str, Any]:
+    def predict(self, filename: str, *, embedding_only: bool = False) -> Dict[str, Any]:
         file_path = resolve_data_path(filename)
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"ECG file not found: {filename}")
 
-        ecg = load.load_ecg(file_path)
-        input_tensor = self._prepare_input(ecg)
+        names, signals, rate, gain = load.load_recording(file_path)
+        ecg = signals[0]
+        encoder_signal = resample_poly(ecg.astype(np.float32) * (1000.0 / gain), 300, rate)
+        input_tensor = self._prepare_input(encoder_signal)
 
         start = time.perf_counter()
         outputs = self.compiled([input_tensor])
@@ -124,16 +127,27 @@ class HubertECGInferenceEngine:
         # Mean-pool over time dimension to obtain a single embedding vector
         embedding = hidden.mean(axis=1).squeeze(0)  # (D,)
 
-        # Signal-based rhythm classification
-        try:
-            classification = classify_ecg(ecg)
-        except Exception:
-            classification = "Unknown"
-
-        return {
+        prediction = {
+            "display_lead": names[0],
+            "waveform_frequency_hz": rate,
             "signal": ecg.tolist(),
             "embedding": embedding.tolist(),
             "inference_ms": round(infer_ms, 2),
             "length": int(ecg.size),
-            "classification": classification,
         }
+        if not embedding_only:
+            by_lead = {name: analyze_lead(trace, rate, gain) for name, trace in zip(names, signals)}
+            analysis = by_lead[names[0]]
+            counts = {}
+            for name, trace in zip(names, signals):
+                rhythm = by_lead[name]["rhythm"]
+                counts[rhythm] = counts.get(rhythm, 0) + 1
+                bins = np.array_split(trace, min(600, len(trace)))
+                by_lead[name]["preview_mv"] = [[float(chunk.min()) / gain, float(chunk.max()) / gain]
+                                               for chunk in bins]
+            prediction.update(openecg={"model": analysis["model"], "rhythm": analysis["rhythm"],
+                                       "intervals_ms": analysis["intervals_ms"],
+                                       "rhythm_sample_fractions": analysis["rhythm_sample_fractions"],
+                                       "rhythm_counts": counts, "display_lead": names[0], "by_lead": by_lead},
+                              classification=analysis["rhythm"])
+        return prediction

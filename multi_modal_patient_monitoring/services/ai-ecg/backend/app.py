@@ -104,11 +104,15 @@ def predict_ecg(filename: str):
             "file": filename,
             "signal": h_pred["signal"],
             "result": h_pred["classification"],
+            "openecg": h_pred["openecg"],
+            "waveform_frequency_hz": h_pred["waveform_frequency_hz"],
             "inference_ms": h_pred["inference_ms"],
             "length": h_pred["length"],
             "hubert_embedding": h_pred["embedding"],
             "hubert_inference_ms": h_pred["inference_ms"],
         }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception:
         logger.exception("Inference failed for %s", filename)
         raise HTTPException(status_code=500, detail="Inference failed")
@@ -141,6 +145,8 @@ def predict_stream_next():
             "file": filename,
             "signal": h_pred["signal"],
             "result": h_pred["classification"],
+            "openecg": h_pred["openecg"],
+            "waveform_frequency_hz": h_pred["waveform_frequency_hz"],
             "inference_ms": h_pred["inference_ms"],
             "length": h_pred["length"],
             "hubert_embedding": h_pred["embedding"],
@@ -165,11 +171,12 @@ def predict_hubert(filename: str):
         raise HTTPException(status_code=404, detail="File not found")
 
     try:
-        pred = hubert_engine.predict(filename)
+        pred = hubert_engine.predict(filename, embedding_only=True)
         return {
             "file": filename,
             "signal": pred["signal"],
             "embedding": pred["embedding"],
+            "display_lead": pred["display_lead"],
             "inference_ms": pred["inference_ms"],
             "length": pred["length"],
         }

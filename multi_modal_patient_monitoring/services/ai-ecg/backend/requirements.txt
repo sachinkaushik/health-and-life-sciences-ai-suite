@@ -3,4 +3,5 @@ uvicorn[standard]
 numpy
 scipy
 openvino
+openecg[report]==0.11.0
 python-multipart

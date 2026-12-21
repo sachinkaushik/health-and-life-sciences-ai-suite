@@ -528,7 +528,7 @@ async def ai_ecg_polling_loop():
                     "timestamp": int(time.time() * 1000),
                     "payload": result,
                 })
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(3.0 if result else 1.0)
     except asyncio.CancelledError:
         print("[Aggregator] AI-ECG polling stopped")
         raise
